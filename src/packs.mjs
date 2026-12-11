@@ -17,6 +17,43 @@ export const PROTOCOL_END_MARKER = '<!-- slipdex:protocol:end -->';
 export const PACKS_START_MARKER = '<!-- slipdex:packs:start -->';
 export const PACKS_END_MARKER = '<!-- slipdex:packs:end -->';
 
+function delimiterLines(text, marker) {
+  const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // A delimiter must be alone on its line, so markers quoted inside prose or slip titles never count.
+  // In multiline mode `$` also matches before `\r`, so CRLF files work unchanged.
+  const re = new RegExp(`^[ \\t]*${escaped}[ \\t]*$`, 'gm');
+  return [...text.matchAll(re)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+}
+
+/**
+ * Locate the Slipdex-managed block delimited by `startMarker` and `endMarker` inside a
+ * user-owned instruction file. Only standalone delimiter lines count; inline or quoted
+ * markers are ordinary text.
+ *
+ * Returns `{ state: 'absent' }` when neither delimiter line exists, `{ state: 'ok', start, end }`
+ * (with `end` just past the end delimiter) for exactly one start line followed by exactly one
+ * end line, or `{ state: 'malformed' }` for orphaned, reversed, or duplicated delimiters.
+ * Callers must not rewrite a malformed block: splicing between ambiguous delimiters can delete
+ * user-authored text, and appending a fresh block makes the file grow on every run.
+ *
+ * @param {string} text
+ * @param {string} startMarker
+ * @param {string} endMarker
+ * @returns {{ state: 'absent' } | { state: 'malformed' } | { state: 'ok', start: number, end: number }}
+ */
+export function locateManagedFence(text, startMarker, endMarker) {
+  const starts = delimiterLines(text, startMarker);
+  const ends = delimiterLines(text, endMarker);
+  if (starts.length === 0 && ends.length === 0) return { state: 'absent' };
+  if (starts.length !== 1 || ends.length !== 1 || ends[0].start < starts[0].end) return { state: 'malformed' };
+  return { state: 'ok', start: starts[0].start, end: ends[0].end };
+}
+
+/** Neutralize HTML comment delimiters in dynamic text rendered inside a managed block. */
+function escapeManagedMarkers(text) {
+  return String(text).replaceAll('<!--', '&lt;!--').replaceAll('-->', '--&gt;');
+}
+
 const MAX_SLIPS_PER_PACK = 25;
 const MAX_SEE_ALSO_LINKS = 6;
 const SEE_ALSO_EDGE_KINDS = new Set([
@@ -605,23 +642,28 @@ function readConsentedIdentityReadOnly(profileDbPath) {
   }
 }
 
+function renderIdentityLine(sharedIdentity) {
+  if (!sharedIdentity || typeof sharedIdentity !== 'object' || Object.keys(sharedIdentity).length === 0) return null;
+  const summary = stripDashesAndCollapse(JSON.stringify(redactValueDeep(sharedIdentity)), 420);
+  return `- Consented user identity: ${escapeManagedMarkers(summary)}`;
+}
+
 function renderHooklessPacksBlock(packs, packsDir, sharedIdentity = null) {
   const lines = [
     PACKS_START_MARKER,
     '### Compiled Memory Packs (`read_file` directly when relevant)',
   ];
-  if (sharedIdentity && typeof sharedIdentity === 'object' && Object.keys(sharedIdentity).length > 0) {
-    lines.push(`- Consented user identity: ${stripDashesAndCollapse(JSON.stringify(redactValueDeep(sharedIdentity)), 420)}`);
-  }
+  const identityLine = renderIdentityLine(sharedIdentity);
+  if (identityLine) lines.push(identityLine);
   const list = Array.isArray(packs) ? packs.slice(0, 12) : [];
   if (list.length === 0) {
     lines.push(`- None yet (\`${toForwardSlash(packsDir)}\`). Packs compile automatically as open-vault slips are saved.`);
   } else {
     for (const p of list) {
       const titles = Array.isArray(p.sampleTitles) && p.sampleTitles.length > 0
-        ? ` - ${p.sampleTitles.slice(0, 2).map((t) => stripDashesAndCollapse(redactValueDeep(t), 52)).join('; ')}`
+        ? ` - ${p.sampleTitles.slice(0, 2).map((t) => escapeManagedMarkers(stripDashesAndCollapse(redactValueDeep(t), 52))).join('; ')}`
         : '';
-      lines.push(`- \`${stripDashesAndCollapse(p.label, 48)}\` (\`${toForwardSlash(p.filePath)}\`, ${p.count} slip(s))${titles}`);
+      lines.push(`- \`${escapeManagedMarkers(stripDashesAndCollapse(p.label, 48))}\` (\`${toForwardSlash(p.filePath)}\`, ${p.count} slip(s))${titles}`);
     }
   }
   lines.push(PACKS_END_MARKER);
@@ -713,28 +755,27 @@ export function updateHooklessClientPackIndexes({
       if (!realFile.startsWith(realParent + path.sep)) continue;
 
       const existing = fs.readFileSync(realFile, 'utf8');
-      if (!existing.includes(PROTOCOL_START_MARKER)) continue;
+      // Publish only beside a valid, matched protocol fence; never insert at a quoted or orphaned marker.
+      const protocolFence = locateManagedFence(existing, PROTOCOL_START_MARKER, PROTOCOL_END_MARKER);
+      if (protocolFence.state === 'absent') continue;
 
       const nl = existing.includes('\r\n') ? '\r\n' : '\n';
       const normalizedBlock = nl === '\r\n' ? rawBlock.replace(/\n/g, '\r\n') : rawBlock;
 
       let nextContent;
-      const pStart = existing.indexOf(PACKS_START_MARKER);
-      const pEnd = existing.indexOf(PACKS_END_MARKER);
-      if (pStart >= 0 && pEnd > pStart) {
-        nextContent = existing.slice(0, pStart) + normalizedBlock + existing.slice(pEnd + PACKS_END_MARKER.length);
+      const packsFence = locateManagedFence(existing, PACKS_START_MARKER, PACKS_END_MARKER);
+      if (protocolFence.state === 'malformed' || packsFence.state === 'malformed') {
+        updatedFiles.push({ client: target.client, path: realFile, changed: false, skippedMalformedFence: true });
+        continue;
+      }
+      if (packsFence.state === 'ok') {
+        nextContent = existing.slice(0, packsFence.start) + normalizedBlock + existing.slice(packsFence.end);
       } else {
-        const protoEnd = existing.indexOf(PROTOCOL_END_MARKER);
-        if (protoEnd >= 0) {
-          const afterProto = protoEnd + PROTOCOL_END_MARKER.length;
-          const tail = existing.slice(afterProto);
-          const cleanTail = tail.replace(/^(?:\r?\n)+/, '');
-          nextContent = cleanTail.length > 0
-            ? `${existing.slice(0, afterProto)}${nl}${nl}${normalizedBlock}${nl}${nl}${cleanTail}`
-            : `${existing.slice(0, afterProto)}${nl}${nl}${normalizedBlock}${nl}`;
-        } else {
-          nextContent = `${existing.trimEnd()}${nl}${nl}${normalizedBlock}${nl}`;
-        }
+        const afterProto = protocolFence.end;
+        const cleanTail = existing.slice(afterProto).replace(/^(?:\r?\n)+/, '');
+        nextContent = cleanTail.length > 0
+          ? `${existing.slice(0, afterProto)}${nl}${nl}${normalizedBlock}${nl}${nl}${cleanTail}`
+          : `${existing.slice(0, afterProto)}${nl}${nl}${normalizedBlock}${nl}`;
       }
 
       if (target.maxBytes > 0 && Buffer.byteLength(nextContent, 'utf8') > target.maxBytes) {
@@ -800,12 +841,11 @@ export function refreshHooklessIdentityLine({
   ];
 
   const sharedIdentity = readConsentedIdentityReadOnly(path.join(effectivePaths.profileDir, 'personal-profile.db'));
-  const identityLine =
-    sharedIdentity && Object.keys(sharedIdentity).length > 0
-      ? `- Consented user identity: ${stripDashesAndCollapse(JSON.stringify(redactValueDeep(sharedIdentity)), 420)}`
-      : null;
+  const identityLine = renderIdentityLine(sharedIdentity);
 
   let anyChanged = false;
+  // Files whose identity line could not be refreshed (or revoked); callers must surface these.
+  const incomplete = [];
   for (const filePath of targets) {
     if (/^[\\/]{2}/.test(filePath) || !fs.existsSync(filePath)) continue;
     const st = fs.lstatSync(filePath);
@@ -815,24 +855,26 @@ export function refreshHooklessIdentityLine({
     if (!realFile.startsWith(realParent + path.sep)) continue;
 
     const existing = fs.readFileSync(realFile, 'utf8');
-    const pStart = existing.indexOf(PACKS_START_MARKER);
-    const pEnd = existing.indexOf(PACKS_END_MARKER);
-    if (pStart < 0 || pEnd <= pStart) continue;
+    const packsFence = locateManagedFence(existing, PACKS_START_MARKER, PACKS_END_MARKER);
+    if (packsFence.state !== 'ok') {
+      if (packsFence.state === 'malformed' || /^- Consented user identity:/m.test(existing)) incomplete.push(realFile);
+      continue;
+    }
 
     const nl = existing.includes('\r\n') ? '\r\n' : '\n';
-    const blockLines = existing.slice(pStart, pEnd + PACKS_END_MARKER.length).split(/\r?\n/);
+    const blockLines = existing.slice(packsFence.start, packsFence.end).split(/\r?\n/);
     const filtered = blockLines.filter((line) => !line.startsWith('- Consented user identity:'));
     if (identityLine && filtered.length >= 2) {
       filtered.splice(2, 0, identityLine);
     }
     const nextBlock = redactValueDeep(filtered.join(nl));
-    const nextContent = existing.slice(0, pStart) + nextBlock + existing.slice(pEnd + PACKS_END_MARKER.length);
+    const nextContent = existing.slice(0, packsFence.start) + nextBlock + existing.slice(packsFence.end);
     if (nextContent !== existing) {
       atomicWriteConfinedFile(realParent, path.basename(realFile), nextContent, st.mode ?? 0o644);
       anyChanged = true;
     }
   }
-  return { updated: anyChanged };
+  return { updated: anyChanged, incomplete };
 }
 
 /**

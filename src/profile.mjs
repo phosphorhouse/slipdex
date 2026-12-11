@@ -648,7 +648,15 @@ export function createProfileStore(opts = {}) {
     if (!row || !row.value_ciphertext || !keyBuf) return null;
     const pt = decryptAead(Buffer.from(row.value_ciphertext), keyBuf, fieldAad(row.field));
     try {
-      return JSON.parse(pt.toString('utf8'));
+      try {
+        return JSON.parse(pt.toString('utf8'));
+      } catch {
+        // JSON.parse errors quote the offending input, so never surface or chain them:
+        // that would leak decrypted profile plaintext into logs, CLI output, or HTTP problems.
+        throw new SlipdexError('PROFILE_FIELD_CORRUPT', `Profile field "${row.field}" could not be decoded`, {
+          status: 500,
+        });
+      }
     } finally {
       zeroBuffer(pt);
     }
@@ -721,18 +729,28 @@ export function createProfileStore(opts = {}) {
     return `## Shared profile\n${JSON.stringify(proj)}`;
   }
 
+  /**
+   * Refresh the consented identity line in hookless client files. The profile change is
+   * already committed, so failures do not throw; they come back as warnings that callers
+   * attach to their result, so an incomplete revocation is never reported as plain success.
+   * @returns {{ identitySyncWarnings?: string[] }}
+   */
   function syncHooklessIdentityQuietly(options = {}) {
+    let warnings;
     try {
-      refreshHooklessIdentityLine({
+      const { incomplete = [] } = refreshHooklessIdentityLine({
         dataDir: paths.dataRoot,
         env: baseEnv,
         offTheRecord: Boolean(options?.offTheRecord),
         sessionId: options?.sessionId,
       });
-      return true;
-    } catch {
-      return false;
+      warnings = incomplete.map(
+        (file) => `Consented identity line not updated in ${file}: unmatched slipdex:packs markers. Fix or remove them.`
+      );
+    } catch (err) {
+      warnings = [`Consented identity line sync failed (${err?.code || 'error'}); hookless client files may be stale.`];
     }
+    return warnings.length > 0 ? { identitySyncWarnings: warnings } : {};
   }
 
   function setCardEnabled(enabled, options = {}) {
@@ -747,8 +765,7 @@ export function createProfileStore(opts = {}) {
         'INSERT INTO profile_settings (id, card_enabled, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET card_enabled = excluded.card_enabled, updated_at = excluded.updated_at'
       ).run(flag, now);
     });
-    syncHooklessIdentityQuietly(options);
-    return { cardEnabled: flag === 1 };
+    return { cardEnabled: flag === 1, ...syncHooklessIdentityQuietly(options) };
   }
 
   function applyFieldWriteInTx(db, field, validated, { shareWithAgents, confirmShare = false, passphrase, actor = 'human' }) {
@@ -823,8 +840,7 @@ export function createProfileStore(opts = {}) {
     const out = withImmediateTx(db, () =>
       applyFieldWriteInTx(db, field, validated, { shareWithAgents, confirmShare, passphrase, actor })
     );
-    syncHooklessIdentityQuietly(options);
-    return out;
+    return { ...out, ...syncHooklessIdentityQuietly(options) };
   }
 
   function setFieldShare(field, shareWithAgents, options = {}) {
@@ -886,8 +902,7 @@ export function createProfileStore(opts = {}) {
         zeroBuffer(resolved.key);
       }
     });
-    syncHooklessIdentityQuietly(options);
-    return out;
+    return { ...out, ...syncHooklessIdentityQuietly(options) };
   }
 
   function setProfilePassphrase(passphrase, options = {}) {
@@ -1053,8 +1068,7 @@ export function createProfileStore(opts = {}) {
         fieldState,
       };
     });
-    syncHooklessIdentityQuietly(options);
-    return out;
+    return { ...out, ...syncHooklessIdentityQuietly(options) };
   }
 
   function getHumanView({ passphrase, offTheRecord, sessionId } = {}) {

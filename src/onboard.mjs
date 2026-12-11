@@ -15,7 +15,7 @@ import { installDesktopLauncher } from './desktop.mjs';
 import { resolveDefaultMcpServerCommand, resolveMcpClientConfigPath, setupMcpClient } from './mcp.mjs';
 import { createLeaseManager } from './leases.mjs';
 import { migrateLegacyBrainDb } from './migrate.mjs';
-import { syncMemoryPacks, updateHooklessClientPackIndexes } from './packs.mjs';
+import { locateManagedFence, syncMemoryPacks, updateHooklessClientPackIndexes } from './packs.mjs';
 import { createProfileStore } from './profile.mjs';
 import { buildMemoryRadar } from './radar.mjs';
 import { createSealedStore } from './sealed.mjs';
@@ -329,11 +329,13 @@ function upsertFencedProtocolInMarkdownFile(
   const normalizedBlock = nl === '\r\n' ? block.replace(/\n/g, '\r\n') : block;
 
   let nextContent;
-  const startIdx = existing.indexOf(PROTOCOL_START_MARKER);
-  const endIdx = existing.indexOf(PROTOCOL_END_MARKER);
-  if (startIdx >= 0 && endIdx > startIdx) {
-    const afterEnd = endIdx + PROTOCOL_END_MARKER.length;
-    nextContent = existing.slice(0, startIdx) + normalizedBlock + existing.slice(afterEnd);
+  const fence = locateManagedFence(existing, PROTOCOL_START_MARKER, PROTOCOL_END_MARKER);
+  if (fence.state === 'malformed') {
+    // Leave user-owned instructions untouched rather than guess where the managed block ends.
+    return { path: targetPath, changed: false, skippedForBudget: false, skippedMalformedFence: true };
+  }
+  if (fence.state === 'ok') {
+    nextContent = existing.slice(0, fence.start) + normalizedBlock + existing.slice(fence.end);
   } else if (existing.trim().length > 0) {
     nextContent = `${existing.trimEnd()}${nl}${nl}${normalizedBlock}${nl}`;
   } else {
@@ -348,7 +350,7 @@ function upsertFencedProtocolInMarkdownFile(
   if (!dryRun && changed) {
     atomicWriteTextIfChanged(targetPath, nextContent, 0o644);
   }
-  return { path: targetPath, changed, skippedForBudget: false };
+  return { path: targetPath, changed, skippedForBudget: false, skippedMalformedFence: false };
 }
 
 function quoteShellToken(tok, platform) {
@@ -648,6 +650,7 @@ export function injectWorkspaceAgentsProtocol(workspaceDir, { memoryLanguage = '
     workspaceDir: realWorkspace,
     agentsPath,
     changed: res.changed,
+    skippedMalformedFence: res.skippedMalformedFence,
     dryRun: Boolean(dryRun),
   };
 }
@@ -753,6 +756,7 @@ export function runOnboardInit({
     let skillPath = null;
     let skillChanged = false;
     let skillSkippedSymlink = false;
+    let skillSkippedMalformedFence = false;
     if (skillSpec) {
       skillPath = skillSpec.path;
       if (isSymlinkOrJunctionInSkillPath(skillPath, targetHome)) {
@@ -760,15 +764,17 @@ export function runOnboardInit({
         skillSkippedSymlink = true;
       } else if (client === 'cursor') {
         const existingCursor = fs.existsSync(skillPath) ? fs.readFileSync(skillPath, 'utf8') : null;
-        const startIdx = existingCursor !== null ? existingCursor.indexOf(PROTOCOL_START_MARKER) : -1;
+        const cursorFence = existingCursor !== null
+          ? locateManagedFence(existingCursor, PROTOCOL_START_MARKER, PROTOCOL_END_MARKER)
+          : { state: 'absent' };
         const hasDuplicateLegacyAbove =
-          startIdx > 0 && /##\s+Slipdex\s+Dynamic\s+Memory\s+Protocol/i.test(existingCursor.slice(0, startIdx));
-        if (
-          existingCursor !== null &&
-          !hasDuplicateLegacyAbove &&
-          startIdx >= 0 &&
-          existingCursor.includes(PROTOCOL_END_MARKER)
-        ) {
+          cursorFence.state === 'ok' &&
+          cursorFence.start > 0 &&
+          /##\s+Slipdex\s+Dynamic\s+Memory\s+Protocol/i.test(existingCursor.slice(0, cursorFence.start));
+        if (cursorFence.state === 'malformed') {
+          // Never rewrite a rule file with ambiguous delimiters: it may hold user-authored rules.
+          skillSkippedMalformedFence = true;
+        } else if (cursorFence.state === 'ok' && !hasDuplicateLegacyAbove) {
           const cursorRes = upsertFencedProtocolInMarkdownFile(skillPath, {
             defaultHeading: CURSOR_RULE_FRONTMATTER,
             maxBytes: 0,
@@ -798,6 +804,7 @@ export function runOnboardInit({
 
     let globalRulePath = null;
     let globalRuleChanged = false;
+    let globalRuleSkippedMalformedFence = false;
     if (globalRules) {
       const candidateGlobalRule = resolveGlobalRulePath(client, {
         home: targetHome,
@@ -816,6 +823,7 @@ export function runOnboardInit({
         });
         globalRulePath = ruleRes.path;
         globalRuleChanged = Boolean(ruleRes.changed);
+        globalRuleSkippedMalformedFence = Boolean(ruleRes.skippedMalformedFence);
       }
     }
 
@@ -840,8 +848,10 @@ export function runOnboardInit({
       skillPath,
       skillChanged,
       skillSkippedSymlink,
+      skillSkippedMalformedFence,
       globalRulePath,
       globalRuleChanged,
+      globalRuleSkippedMalformedFence,
       hooksPath: hookReport?.hooksPath ?? null,
       hooksChanged: Boolean(hookReport?.changed),
     });

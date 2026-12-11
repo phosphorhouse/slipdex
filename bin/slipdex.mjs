@@ -509,6 +509,18 @@ function printHelp(VERSION) {
   process.stdout.write(`${lines.join('\n')}\n`);
 }
 
+/**
+ * Print identity sync warnings from a committed profile change to stderr.
+ * Returns exit code 1 when hookless client files could not be updated, so an
+ * incomplete identity revocation is not reported as success.
+ */
+function reportIdentitySyncWarnings(result) {
+  const warnings = result?.identitySyncWarnings ?? [];
+  for (const warning of warnings) process.stderr.write(`[slipdex] warning: ${warning}
+`);
+  return warnings.length > 0 ? 1 : 0;
+}
+
 function writeOut(data, asJson, humanFormatter) {
   if (asJson) {
     process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
@@ -681,6 +693,11 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
             `Initialized Slipdex for ${r.configuredClients.length} client(s): ${r.configuredClients.join(', ')}${r.mcpEnabled ? '' : ' (CLI + hooks mode, MCP off)'}${r.workspace ? ` + ${r.workspace.agentsPath}` : ''}${r.desktop ? ' + desktop launcher' : ''}${r.dryRun ? ' (dry-run)' : ''}`,
             ...(r.legacyMigration?.reconciled ? [`Reconciled legacy brain.db (${r.legacyMigration.total} memories, ${r.legacyMigration.handoffsMigrated} handoffs)`] : []),
             ...(r.desktop?.shortcutPaths?.length ? [`Desktop Studio shortcut: ${r.desktop.shortcutPaths.join(', ')}`] : []),
+            ...[
+              ...r.clients.filter((c) => c.skillSkippedMalformedFence).map((c) => c.skillPath),
+              ...r.clients.filter((c) => c.globalRuleSkippedMalformedFence).map((c) => c.globalRulePath),
+              ...(r.workspace?.skippedMalformedFence ? [r.workspace.agentsPath] : []),
+            ].map((p) => `Skipped ${p}: unmatched slipdex:protocol markers. Fix or remove them, then rerun init.`),
           ].join('\n');
           return r.activeRadar ? `${base}\n\n[SLIPDEX ACTIVE IN CURRENT SESSION]\n${r.activeRadar}` : base;
         }
@@ -1511,8 +1528,9 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
       }
       if (sub === 'enable' || sub === 'disable') {
         assertInteractiveHumanCli(`${sub} the personal identity card`);
-        writeOut(profileStore.setCardEnabled(sub === 'enable', { actor: 'human', offTheRecord, sessionId: ctx.sessionId }), asJson);
-        return 0;
+        const cardResult = profileStore.setCardEnabled(sub === 'enable', { actor: 'human', offTheRecord, sessionId: ctx.sessionId });
+        writeOut(cardResult, asJson);
+        return reportIdentitySyncWarnings(cardResult);
       }
       if (sub === 'set') {
         assertInteractiveHumanCli('update personal profile fields');
@@ -1542,7 +1560,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
         if (cryptoMode === 'passphrase' && process.stdin.isTTY) {
           passphrase = await leaseManager.promptPassphraseInteractive('Profile passphrase: ');
         }
-        profileStore.setField(field, parsedValue, {
+        const mutation = profileStore.setField(field, parsedValue, {
           shareWithAgents: Boolean(flags.share),
           confirmShare: Boolean(flags['confirm-share'] || flags.share),
           passphrase: passphrase || undefined,
@@ -1551,7 +1569,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
           sessionId: ctx.sessionId,
         });
         writeOut(profileStore.getHumanView({ passphrase: passphrase || undefined, offTheRecord, sessionId: ctx.sessionId }), asJson);
-        return 0;
+        return reportIdentitySyncWarnings(mutation);
       }
       if (sub === 'share') {
         assertInteractiveHumanCli('toggle personal profile sharing');
@@ -1566,14 +1584,14 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
         if (shareOn && profileStore.getCryptoMode() === 'passphrase' && process.stdin.isTTY) {
           passphrase = await leaseManager.promptPassphraseInteractive('Profile passphrase: ');
         }
-        profileStore.setFieldShare(field, shareOn, {
+        const mutation = profileStore.setFieldShare(field, shareOn, {
           passphrase: passphrase || undefined,
           actor: 'human',
           offTheRecord,
           sessionId: ctx.sessionId,
         });
         writeOut(profileStore.getHumanView({ passphrase: passphrase || undefined, offTheRecord, sessionId: ctx.sessionId }), asJson);
-        return 0;
+        return reportIdentitySyncWarnings(mutation);
       }
       if (sub === 'set-passphrase') {
         assertInteractiveHumanCli('set or rotate the personal profile passphrase');
@@ -1614,7 +1632,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
         if (outcome === 'approved' && profileStore.getCryptoMode() === 'passphrase' && process.stdin.isTTY) {
           passphrase = await leaseManager.promptPassphraseInteractive('Profile passphrase: ');
         }
-        profileStore.decideCandidate(candidateId, {
+        const mutation = profileStore.decideCandidate(candidateId, {
           outcome,
           shareWithAgents: Boolean(flags.share),
           passphrase: passphrase || undefined,
@@ -1623,7 +1641,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
           sessionId: ctx.sessionId,
         });
         writeOut(profileStore.getHumanView({ passphrase: passphrase || undefined, offTheRecord, sessionId: ctx.sessionId }), asJson);
-        return 0;
+        return reportIdentitySyncWarnings(mutation);
       }
       process.stderr.write(`[slipdex] Unknown profile subcommand "${sub}"\n`);
       return 2;

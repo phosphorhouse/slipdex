@@ -238,6 +238,11 @@ function sendProblem(res, status, code, detail, instance = '/api/v1', extra = {}
   res.end(raw);
 }
 
+/** Carry identity sync warnings from a committed profile change into the HTTP response. */
+function identitySyncWarningsOf(result) {
+  return result?.identitySyncWarnings?.length ? { identitySyncWarnings: result.identitySyncWarnings } : {};
+}
+
 function sendJson(res, status, payload) {
   applySecurityHeaders(res);
   const raw = Buffer.from(JSON.stringify(payload), 'utf8');
@@ -1511,8 +1516,8 @@ export async function startStudioServer({
             enabled: (v) => (typeof v === 'boolean' ? null : 'enabled must be boolean'),
           },
         });
-        profileStore.setCardEnabled(body.enabled, { actor: 'human', offTheRecord: humanCtx.offTheRecord, sessionId: humanCtx.sessionId });
-        sendJson(res, 200, profileStore.getHumanView({ offTheRecord: humanCtx.offTheRecord, sessionId: humanCtx.sessionId }));
+        const mutation = profileStore.setCardEnabled(body.enabled, { actor: 'human', offTheRecord: humanCtx.offTheRecord, sessionId: humanCtx.sessionId });
+        sendJson(res, 200, { ...profileStore.getHumanView({ offTheRecord: humanCtx.offTheRecord, sessionId: humanCtx.sessionId }), ...identitySyncWarningsOf(mutation) });
         return;
       }
 
@@ -1536,14 +1541,14 @@ export async function startStudioServer({
           sendProblem(res, 422, 'EXPECTED_VERSION_REQUIRED', 'expectedVersion is required when enabling profile field sharing', pathname);
           return;
         }
-        profileStore.setFieldShare(field, body.shareWithAgents, {
+        const mutation = profileStore.setFieldShare(field, body.shareWithAgents, {
           passphrase: body.passphrase || undefined,
           expectedVersion: body.expectedVersion,
           actor: 'human',
           offTheRecord: humanCtx.offTheRecord,
           sessionId: humanCtx.sessionId,
         });
-        sendJson(res, 200, profileStore.getHumanView({ passphrase: body.passphrase || undefined, offTheRecord: humanCtx.offTheRecord, sessionId: humanCtx.sessionId }));
+        sendJson(res, 200, { ...profileStore.getHumanView({ passphrase: body.passphrase || undefined, offTheRecord: humanCtx.offTheRecord, sessionId: humanCtx.sessionId }), ...identitySyncWarningsOf(mutation) });
         return;
       }
 
@@ -1563,7 +1568,7 @@ export async function startStudioServer({
             passphrase: (v) => (typeof v === 'string' && v.length <= 256 ? null : 'Invalid passphrase'),
           },
         });
-        profileStore.setField(field, body.value, {
+        const mutation = profileStore.setField(field, body.value, {
           shareWithAgents: Boolean(body.shareWithAgents),
           confirmShare: Boolean(body.confirmShare),
           passphrase: body.passphrase || undefined,
@@ -1571,7 +1576,7 @@ export async function startStudioServer({
           offTheRecord: humanCtx.offTheRecord,
           sessionId: humanCtx.sessionId,
         });
-        sendJson(res, 200, profileStore.getHumanView({ passphrase: body.passphrase || undefined, offTheRecord: humanCtx.offTheRecord, sessionId: humanCtx.sessionId }));
+        sendJson(res, 200, { ...profileStore.getHumanView({ passphrase: body.passphrase || undefined, offTheRecord: humanCtx.offTheRecord, sessionId: humanCtx.sessionId }), ...identitySyncWarningsOf(mutation) });
         return;
       }
 
@@ -1587,7 +1592,7 @@ export async function startStudioServer({
             passphrase: (v) => (typeof v === 'string' && v.length <= 256 ? null : 'Invalid passphrase'),
           },
         });
-        profileStore.decideCandidate(candidateId, {
+        const mutation = profileStore.decideCandidate(candidateId, {
           outcome: body.outcome,
           shareWithAgents: Boolean(body.shareWithAgents),
           passphrase: body.passphrase || undefined,
@@ -1595,7 +1600,7 @@ export async function startStudioServer({
           offTheRecord: humanCtx.offTheRecord,
           sessionId: humanCtx.sessionId,
         });
-        sendJson(res, 200, profileStore.getHumanView({ passphrase: body.passphrase || undefined, offTheRecord: humanCtx.offTheRecord, sessionId: humanCtx.sessionId }));
+        sendJson(res, 200, { ...profileStore.getHumanView({ passphrase: body.passphrase || undefined, offTheRecord: humanCtx.offTheRecord, sessionId: humanCtx.sessionId }), ...identitySyncWarningsOf(mutation) });
         return;
       }
 

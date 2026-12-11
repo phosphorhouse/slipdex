@@ -14,7 +14,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { openSqlite } from '../src/driver.mjs';
 import { VERSION, foldTurkish, redactSecrets } from '../src/contracts.mjs';
 import { classifyIngest, enforceSecretGuard, synthesizeTitle } from '../src/classifier.mjs';
-import { listMemoryPackIndex, refreshHooklessIdentityLine, syncMemoryPacks, updateHooklessClientPackIndexes } from '../src/packs.mjs';
+import {
+  listMemoryPackIndex,
+  locateManagedFence,
+  refreshHooklessIdentityLine,
+  syncMemoryPacks,
+  updateHooklessClientPackIndexes,
+} from '../src/packs.mjs';
 import { createSlipdexStore } from '../src/store.mjs';
 import { migrateLegacyBrainDb } from '../src/migrate.mjs';
 import {
@@ -48,6 +54,7 @@ import {
   uninstallDesktopLauncher,
 } from '../src/desktop.mjs';
 import {
+  injectWorkspaceAgentsProtocol,
   isSymlinkOrJunctionInSkillPath,
   renderCompactHookProtocolBlock,
   renderSlipdexSkillMarkdown,
@@ -5120,6 +5127,248 @@ test('slipdex CLI handoff save --out forwards confinement through store and reje
     assert.equal(badRun.status, 2, `Expected exit 2, got ${badRun.status}: stdout=${badRun.stdout} stderr=${badRun.stderr}`);
     assert.match(badRun.stderr, /UNSAFE_OUT_PATH/);
     assert.equal(fs.existsSync(escapeOut), false, 'Outside --out file must not be created');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('locateManagedFence only honors standalone delimiter lines and rejects ambiguous ones', () => {
+  const S = '<!-- slipdex:protocol:start -->';
+  const E = '<!-- slipdex:protocol:end -->';
+  assert.deepEqual(locateManagedFence('plain user text', S, E), { state: 'absent' });
+  assert.deepEqual(locateManagedFence(`Docs quote ${S} and ${E} inline.\n`, S, E), { state: 'absent' });
+  const crlf = `intro\r\n  ${S}\r\nbody with inline ${S} quote\r\n${E}\r\ntail\r\n`;
+  const located = locateManagedFence(crlf, S, E);
+  assert.equal(located.state, 'ok');
+  assert.equal(crlf.slice(located.start, located.end), `  ${S}\r\nbody with inline ${S} quote\r\n${E}`);
+  for (const ambiguous of [
+    `${S}\nno end\n`,
+    `${E}\nreversed\n${S}\n`,
+    `${S}\nuser rules\n${S}\nbody\n${E}\n`,
+    `${S}\na\n${E}\n${S}\nb\n${E}\n`,
+    `${E}\n${S}\nbody\n${E}\n`,
+  ]) {
+    assert.equal(locateManagedFence(ambiguous, S, E).state, 'malformed', ambiguous);
+  }
+});
+
+test('workspace protocol upsert never deletes user rules around unmatched markers and stays bounded', () => {
+  const tmp = makeTempDir('slipdex-fence-ws-');
+  try {
+    const agentsPath = path.join(tmp, 'AGENTS.md');
+    const S = '<!-- slipdex:protocol:start -->';
+    const E = '<!-- slipdex:protocol:end -->';
+
+    // Orphaned start marker (end marker lost) followed by user-authored rules.
+    const orphaned = `# Team\n\n${S}\nold partial block\n\n## My own rules\nNever push to main.\n`;
+    fs.writeFileSync(agentsPath, orphaned, 'utf8');
+    const first = injectWorkspaceAgentsProtocol(tmp);
+    const second = injectWorkspaceAgentsProtocol(tmp);
+    assert.equal(first.changed, false);
+    assert.equal(first.skippedMalformedFence, true);
+    assert.equal(second.skippedMalformedFence, true);
+    assert.equal(fs.readFileSync(agentsPath, 'utf8'), orphaned, 'Malformed fence must leave the file byte-identical');
+
+    // A stray end marker quoted in user text must not cause one more block per run.
+    const quoted = `# Team\n\nOur docs quote ${E} literally.\n\n## My own rules\nNever push to main.\n`;
+    fs.writeFileSync(agentsPath, quoted, 'utf8');
+    const results = [1, 2, 3].map(() => injectWorkspaceAgentsProtocol(tmp));
+    const finalText = fs.readFileSync(agentsPath, 'utf8');
+    assert.deepEqual(results.map((r) => r.changed), [true, false, false]);
+    assert.equal(finalText.split(S).length - 1, 1, 'Exactly one managed protocol block');
+    assert.ok(finalText.startsWith(quoted.trimEnd()), 'User text must be preserved verbatim');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('hookless pack index refuses malformed packs fences and does not grow on stray end markers', () => {
+  const tmp = makeTempDir('slipdex-fence-packs-');
+  try {
+    const isoHome = path.join(tmp, 'home');
+    const dataDir = path.join(tmp, 'data');
+    const codexAgents = path.join(isoHome, '.codex', 'AGENTS.md');
+    fs.mkdirSync(path.dirname(codexAgents), { recursive: true });
+    const PS = '<!-- slipdex:packs:start -->';
+    const PE = '<!-- slipdex:packs:end -->';
+    const proto = '<!-- slipdex:protocol:start -->\nproto\n<!-- slipdex:protocol:end -->\n';
+    const run = () => updateHooklessClientPackIndexes({ packs: [], dataDir, homeOverride: isoHome, clients: ['codex'] });
+
+    // Stray end marker quoted before the protocol block.
+    fs.writeFileSync(codexAgents, `Docs quote ${PE} literally.\n\n${proto}`, 'utf8');
+    const updates = [run(), run(), run()].map((r) => r.updated);
+    const grown = fs.readFileSync(codexAgents, 'utf8');
+    assert.deepEqual(updates, [true, false, false], 'Pack index publishing must be idempotent');
+    assert.equal(grown.split(PS).length - 1, 1, 'Exactly one managed packs block');
+    assert.ok(grown.startsWith(`Docs quote ${PE} literally.`));
+
+    // Orphaned packs start followed by user rules: file must be left untouched.
+    const orphaned = `${proto}\n${PS}\n- stale entry\n\n## My own rules\nNever push to main.\n`;
+    fs.writeFileSync(codexAgents, orphaned, 'utf8');
+    const skipped = run();
+    assert.equal(skipped.updated, false);
+    assert.equal(skipped.files[0].skippedMalformedFence, true);
+    assert.equal(refreshHooklessIdentityLine({ dataDir, homeOverride: isoHome }).updated, false);
+    assert.equal(fs.readFileSync(codexAgents, 'utf8'), orphaned);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('corrupt decrypted profile JSON fails with a clean error that never echoes plaintext', () => {
+  const tmp = makeTempDir('slipdex-profile-corrupt-');
+  const dataDir = path.join(tmp, 'data');
+  const stack = createStack(dataDir);
+  try {
+    stack.profileStore.setField('name', 'Ada Lovelace', { actor: 'human', sessionId: 'h-corrupt' });
+    const profileDir = path.join(dataDir, 'profile');
+    const key = fs.readFileSync(path.join(profileDir, '.profile.key'));
+    // Authenticated ciphertext over non-JSON plaintext: AEAD succeeds, JSON.parse must not leak it.
+    const marker = 'LEAKCANARY-7f3a private routine notes';
+    const ciphertext = encryptAead(
+      Buffer.from(marker, 'utf8'),
+      key,
+      Buffer.from('slipdex-profile-field-v1:name', 'utf8')
+    );
+    const raw = new DatabaseSync(path.join(profileDir, 'personal-profile.db'));
+    try {
+      raw.prepare('UPDATE profile_fields SET value_ciphertext = ? WHERE field = ?').run(ciphertext, 'name');
+    } finally {
+      raw.close();
+    }
+
+    let caught;
+    try {
+      stack.profileStore.getHumanView();
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(caught, 'Reading a corrupt profile field must fail closed');
+    assert.equal(caught.code, 'PROFILE_FIELD_CORRUPT');
+    assert.equal(caught.cause, undefined, 'The JSON.parse error must not be chained');
+    const surfaced = [caught.message, caught.detail, caught.stack, JSON.stringify(caught.toProblemDetails())].join('\n');
+    assert.equal(surfaced.includes('LEAKCANARY'), false, 'Error output must not contain decrypted plaintext');
+  } finally {
+    stack.close();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('pack index publishing requires a valid matched protocol fence', () => {
+  const tmp = makeTempDir('slipdex-fence-proto-');
+  try {
+    const isoHome = path.join(tmp, 'home');
+    const dataDir = path.join(tmp, 'data');
+    const codexAgents = path.join(isoHome, '.codex', 'AGENTS.md');
+    fs.mkdirSync(path.dirname(codexAgents), { recursive: true });
+    const run = () => updateHooklessClientPackIndexes({ packs: [], dataDir, homeOverride: isoHome, clients: ['codex'] });
+    const cases = {
+      // Orphaned protocol start; the only end marker is quoted inline before it.
+      orphanWithQuotedEnd: 'Docs quote <!-- slipdex:protocol:end --> inline.\n\n<!-- slipdex:protocol:start -->\nmy rules, end marker lost\n',
+      // Standalone stray end line ahead of an otherwise valid block is ambiguous.
+      strayEndLine: '<!-- slipdex:protocol:end -->\n\n<!-- slipdex:protocol:start -->\nproto\n<!-- slipdex:protocol:end -->\n',
+    };
+    for (const [name, text] of Object.entries(cases)) {
+      fs.writeFileSync(codexAgents, text, 'utf8');
+      const result = run();
+      assert.equal(result.updated, false, name);
+      assert.equal(result.files[0]?.skippedMalformedFence, true, name);
+      assert.equal(fs.readFileSync(codexAgents, 'utf8'), text, `${name} must stay byte-identical`);
+    }
+    // Only quoted (inline) protocol markers: not a Slipdex-managed file, so it is not touched at all.
+    const quotedOnly = 'Docs quote <!-- slipdex:protocol:start --> and <!-- slipdex:protocol:end --> inline.\n';
+    fs.writeFileSync(codexAgents, quotedOnly, 'utf8');
+    assert.deepEqual(run().files, []);
+    assert.equal(fs.readFileSync(codexAgents, 'utf8'), quotedOnly);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('slip titles with inline packs markers cannot block consented identity revocation', () => {
+  const tmp = makeTempDir('slipdex-identity-revoke-');
+  const isoHome = path.join(tmp, 'home');
+  const dataDir = path.join(tmp, 'data');
+  const env = { ...process.env, SLIPDEX_HOME_OVERRIDE: isoHome, SLIPDEX_OFF_THE_RECORD: '' };
+  const codexAgents = path.join(isoHome, '.codex', 'AGENTS.md');
+  fs.mkdirSync(path.dirname(codexAgents), { recursive: true });
+  const proto = '<!-- slipdex:protocol:start -->\nproto\n<!-- slipdex:protocol:end -->\n';
+  fs.writeFileSync(codexAgents, `# Mine\n\n${proto}\n## My own rules\nNever push to main.\n`, 'utf8');
+  const leaseManager = createLeaseManager({ dataDir });
+  const profileStore = createProfileStore({ dataDir, leaseManager, env });
+  const sealedStore = createSealedStore({ dataDir });
+  const store = createSlipdexStore({ dataDir, leaseManager, profileStore, sealedStore });
+  const human = { actor: 'human', sessionId: 'h-revoke' };
+  try {
+    profileStore.setCardEnabled(true, human);
+    profileStore.setField('name', 'Ada Lovelace', { ...human, shareWithAgents: true });
+    store.rememberSlip(
+      {
+        kind: 'gotcha',
+        domain: 'engineering',
+        title: 'Parser keeps <!-- slipdex:packs:start --> literal',
+        text: 'The parser must keep <!-- slipdex:packs:start --> literal when it appears inside slip titles.',
+      },
+      { actor: 'human', sessionId: 'h-revoke', harness: 'web-ui' }
+    );
+    const packs = listMemoryPackIndex({ store });
+    assert.ok(
+      packs.some((p) => (p.sampleTitles || []).some((t) => t.includes('<!-- slipdex:packs:start -->'))),
+      'Precondition: a pack title carries the raw marker'
+    );
+    updateHooklessClientPackIndexes({ packs, store, dataDir, homeOverride: isoHome, env, clients: ['codex'] });
+    const published = fs.readFileSync(codexAgents, 'utf8');
+    assert.ok(published.includes('Ada Lovelace'));
+    assert.ok(published.includes('&lt;!-- slipdex:packs:start --&gt;'), 'Embedded markers must be escaped');
+    assert.equal(published.match(/^<!-- slipdex:packs:start -->$/gm).length, 1);
+
+    const revoked = profileStore.setCardEnabled(false, human);
+    assert.equal(revoked.identitySyncWarnings, undefined);
+    const afterRevoke = fs.readFileSync(codexAgents, 'utf8');
+    assert.equal(afterRevoke.includes('Ada Lovelace'), false, 'Revocation must remove the identity line');
+    assert.ok(afterRevoke.includes('Never push to main.'));
+
+    // A block written before escaping existed (raw inline marker in a title line) still revokes.
+    profileStore.setCardEnabled(true, human);
+    const legacy = `${proto}\n<!-- slipdex:packs:start -->\n### Compiled Memory Packs\n- Consented user identity: {"name":"Ada Lovelace"}\n- \`eng\` (\`/p/eng.md\`, 1 slip(s)) - Parser keeps <!-- slipdex:packs:start --> literal\n<!-- slipdex:packs:end -->\n\nNever push to main.\n`;
+    fs.writeFileSync(codexAgents, legacy, 'utf8');
+    assert.equal(profileStore.setCardEnabled(false, human).identitySyncWarnings, undefined);
+    assert.equal(fs.readFileSync(codexAgents, 'utf8'), legacy.replace('- Consented user identity: {"name":"Ada Lovelace"}\n', ''));
+
+    // An ambiguous block cannot be revoked safely: the file is untouched and the result says so.
+    profileStore.setCardEnabled(true, human);
+    const ambiguous = `${proto}\n<!-- slipdex:packs:start -->\n- Consented user identity: {"name":"Ada Lovelace"}\n\nNever push to main.\n`;
+    fs.writeFileSync(codexAgents, ambiguous, 'utf8');
+    const incomplete = profileStore.setCardEnabled(false, human);
+    assert.equal(incomplete.cardEnabled, false);
+    assert.equal(incomplete.identitySyncWarnings?.length, 1);
+    assert.ok(incomplete.identitySyncWarnings[0].includes(fs.realpathSync(codexAgents)));
+    assert.equal(fs.readFileSync(codexAgents, 'utf8'), ambiguous);
+  } finally {
+    store.close();
+    profileStore.close();
+    sealedStore.close();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('slipdex init never rewrites a Cursor rule file with malformed protocol delimiters', () => {
+  const tmp = makeTempDir('slipdex-fence-cursor-');
+  try {
+    const isoHome = path.join(tmp, 'home');
+    const dataDir = path.join(tmp, 'data');
+    const env = { ...process.env, SLIPDEX_HOME_OVERRIDE: isoHome, SLIPDEX_OFF_THE_RECORD: '' };
+    const cursorRule = path.join(isoHome, '.cursor', 'rules', 'slipdex.mdc');
+    fs.mkdirSync(path.dirname(cursorRule), { recursive: true });
+    const malformed = '---\nalwaysApply: true\n---\n<!-- slipdex:protocol:start -->\nold block, end lost\n\n## My own rules\nNever push to main.\n';
+    fs.writeFileSync(cursorRule, malformed, 'utf8');
+    const report = runOnboardInit({
+      clients: ['cursor'], homeOverride: isoHome, dataDir, mcp: false, hooks: false, desktop: false, platform: 'linux', env,
+    });
+    const cursorReport = report.clients.find((c) => c.client === 'cursor');
+    assert.equal(cursorReport.skillSkippedMalformedFence, true);
+    assert.equal(cursorReport.skillChanged, false);
+    assert.equal(fs.readFileSync(cursorRule, 'utf8'), malformed);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
