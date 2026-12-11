@@ -23,8 +23,9 @@ import { createSlipdexStore } from './store.mjs';
 const MAX_RADAR_TOKENS = 540;
 const MAX_COMPACT_RADAR_TOKENS = 140;
 const POOLMUX_TAG_KINDS = new Map([
-  ['contract', 'decision'], ['approve', 'decision'], ['blocker', 'gotcha'],
-  ['finding', 'gotcha'], ['done', 'fact'], ['handoff', 'fact'],
+  ['decision', 'decision'], ['contract', 'decision'], ['approve', 'decision'],
+  ['blocker', 'gotcha'], ['finding', 'gotcha'], ['gotcha', 'gotcha'],
+  ['milestone', 'fact'], ['done', 'fact'], ['handoff', 'fact'],
 ]);
 const POOLMUX_MARKER_KINDS = new Map([
   ['decision', 'decision'], ['gotcha', 'gotcha'], ['milestone', 'fact'], ['contract', 'decision'],
