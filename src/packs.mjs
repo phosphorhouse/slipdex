@@ -659,11 +659,9 @@ function renderHooklessPacksBlock(packs, packsDir, sharedIdentity = null) {
   if (list.length === 0) {
     lines.push(`- None yet (\`${toForwardSlash(packsDir)}\`). Packs compile automatically as open-vault slips are saved.`);
   } else {
+    // Names and paths only: counts and titles change on every save, which would rewrite always-loaded files.
     for (const p of list) {
-      const titles = Array.isArray(p.sampleTitles) && p.sampleTitles.length > 0
-        ? ` - ${p.sampleTitles.slice(0, 2).map((t) => escapeManagedMarkers(stripDashesAndCollapse(redactValueDeep(t), 52))).join('; ')}`
-        : '';
-      lines.push(`- \`${escapeManagedMarkers(stripDashesAndCollapse(p.label, 48))}\` (\`${toForwardSlash(p.filePath)}\`, ${p.count} slip(s))${titles}`);
+      lines.push(`- \`${escapeManagedMarkers(stripDashesAndCollapse(p.label, 48))}\`: \`${toForwardSlash(p.filePath)}\``);
     }
   }
   lines.push(PACKS_END_MARKER);

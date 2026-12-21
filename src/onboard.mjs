@@ -38,31 +38,19 @@ const CANONICAL_SKILL_PATH = path.resolve(path.dirname(fileURLToPath(import.meta
 function buildProtocolBody(memoryLanguage = 'en') {
   const lang = normalizeMemoryLanguage(memoryLanguage);
   const langBullet = lang === 'en'
-    ? '- **Language (`en` default):** Store all slip text, fixes, rationales, and titles in clean English (configurable via `slipdex config --memory-lang <code|native>`). When the user chats in another language, translate `slipdex recall` queries to English (or filter by `--domain`) and include 1-2 native-language alias `--tags` on save.'
+    ? '- **Language (`en` default):** Save and search in English. Add 1-2 `--tags` in the user\'s language when it differs.'
     : `- **Language (\`${lang}\`):** Store and query slips in ${lang === 'native' ? "the user's active chat language" : `\`${lang}\``} (switch back to English default anytime via \`slipdex config --memory-lang en\`).`;
 
   return [
     '## Slipdex Dynamic Memory Protocol',
     '',
-    'Use Slipdex for low-token context recall, consented user awareness, and structured cross-session memory.',
-    '',
-    '### 1. Zero-Bloat Read, Compaction Recovery & Memory Packs',
-    '- If `[Slipdex Memory Radar]` is not already injected at session start (or was dropped after context compaction), run `slipdex radar` (or `slipdex radar --compact` for a ~120-token post-compaction refresh; MCP: `slipdex_vault_status` / `slipdex_context_pack` with `budget: 800`) to load local time, consented user identity, recent pulse, pinned preferences, and active memory packs.',
-    '- **Ambient Multi-Hop Synthesis:** Naturally connect `Local time`, consented `Shared identity` (`name`, `role`, `routine`, `focus`, `languages`), `Recent pulse`, and cross-pack `See Also` links like a perceptive teammate (e.g. greeting with awareness of time-of-day and schedule without sounding scripted). When the user shares durable personal schedule, role, or focus facts, capture them via `slipdex remember` (queued as `profile` candidates for user consent).',
-    '- **Instant `read_file` Memory Packs:** When a prompt relates to any listed pack in `Memory packs`, call `read_file` directly on its `.md` path (`< 5 ms`, zero shell overhead), follow `See Also` links when relevant, and use `slipdex recall "<keywords>" --domain <domain> --no-touch --json` (or `slipdex context-pack "<task>" --budget 800 --json` / MCP `slipdex_recall`) for older or archived queries.',
-    '',
-    '### 2. Category & Language Hygiene',
-    '- Inspect existing `Domains` in the Radar (`slipdex taxonomy`) first and reuse an existing domain whenever it fits; otherwise create a clean lowercase `kebab-case` domain.',
-    '- Pass `--project <repo-slug>` ONLY when working inside an actual project repository; store cross-project knowledge in default `engineering`.',
+    '- **Start:** Use `[Slipdex Memory Radar]` when it is in context. Otherwise run `slipdex radar` once, or `slipdex radar --compact` after context compaction.',
+    '- **Read:** Open a relevant file from `Memory packs` directly. For older entries run `slipdex recall "<query>" --no-touch --json`.',
+    '- **Write:** Save verified, reusable knowledge with `slipdex prefer|gotcha|decision|remember --domain <domain>`. Reuse an existing domain. Add `--project <repo-slug>` only for repository-specific facts, and use `--domain profile` for the user\'s schedule or role.',
     langBullet,
+    '- **Conflicts:** Resolve returned `potentialConflicts` with `slipdex supersede` or `slipdex edit`. Never store secrets, guesses or chat filler.',
     '',
-    '### 3. Concrete Write Triggers (Save Immediately When Verified)',
-    '- **`preference`:** Persistent user workflow rule, stack choice, or style constraint -> `slipdex prefer "<rule>" --domain <d> --pinned` (or `slipdex_remember` with `kind: "preference"`, `pinned: true`).',
-    '- **`gotcha`:** Reproduced bug root cause, library/OS/SQLite quirk, or config pitfall -> `slipdex gotcha "<cause>" --fix "<verified fix>" --domain <d> --files "<path>"`.',
-    '- **`decision`:** Locked architectural, schema, config, or workflow trade-off -> `slipdex decision "<choice>" --rationale "<why>" --domain <d>` (add `--tentative` and optional `--ttl 14d` for exploratory plans).',
-    '- **`fact`:** Empirically measured benchmark, hardware spec, or environment limit -> `slipdex remember "<verified fact>" --kind fact --domain <d>`.',
-    '- **`pattern`:** Reusable multi-step setup, launch script, or integration recipe -> `slipdex remember "<recipe>" --kind pattern --fix "<commands/steps>" --domain <d>`.',
-    '- **Conflict & Lineage Hygiene:** Check `potentialConflicts` returned on write and resolve contradictions via `slipdex supersede <id> "<new rule>"` or `slipdex edit <id> --if-rev <n>` (use `slipdex_propose_edit` on human-verified slips). Never store API keys, tokens, passwords, transient chat filler, or unverified guesses.',
+    'Load the `slipdex` skill or run `slipdex --help` for full commands.',
   ].join('\n');
 }
 
@@ -84,7 +72,7 @@ export function renderSlipdexSkillMarkdown(opts = {}) {
       `   - Store and query \`title\`, \`text\`, \`fix\`, and \`rationale\` in ${langTarget} (configured via \`slipdex config --memory-lang ${lang}\`; switch back to English default anytime via \`slipdex config --memory-lang en\`).`,
     ].join('\n');
     const adjusted = normalizedCanonical.replace(
-      /3\. \*\*Memory Language \(`en` Default\):\*\*[\s\S]*?(?=\n\n---|\n---|\n## |$)/,
+      /3\. \*\*Memory Language \(`en` Default\):\*\*[\s\S]*?(?=\n\n---|\n---|\n\n## |\n## |$)/,
       replacementSection
     );
     return adjusted.endsWith('\n') ? adjusted : `${adjusted}\n`;

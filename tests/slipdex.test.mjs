@@ -3165,6 +3165,7 @@ test('16. Memory language defaults to English (en), supports optional native/ISO
     assert.equal(initEn.ok, true);
     assert.equal(initEn.memoryLanguage, 'en');
     assert.equal(/Language \(`en` default\)/i.test(renderSlipdexSkillMarkdown({ memoryLanguage: 'en' })), true);
+    assert.match(renderSlipdexSkillMarkdown({ memoryLanguage: 'tr' }), /Memory Language \(`tr`\)[^\n]*\n[^\n]+\n\n## /, 'The next heading keeps its blank line');
 
     const stack = createStack(dataDir);
     try {
@@ -5319,7 +5320,7 @@ test('slip titles with inline packs markers cannot block consented identity revo
     updateHooklessClientPackIndexes({ packs, store, dataDir, homeOverride: isoHome, env, clients: ['codex'] });
     const published = fs.readFileSync(codexAgents, 'utf8');
     assert.ok(published.includes('Ada Lovelace'));
-    assert.ok(published.includes('&lt;!-- slipdex:packs:start --&gt;'), 'Embedded markers must be escaped');
+    assert.equal(published.includes('Parser keeps'), false, 'Slip titles stay out of always-loaded files');
     assert.equal(published.match(/^<!-- slipdex:packs:start -->$/gm).length, 1);
 
     const revoked = profileStore.setCardEnabled(false, human);
