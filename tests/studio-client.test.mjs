@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import { seedDemoWorkspace } from '../src/demo-seed.mjs';
 import { exportStaticStudio, startStudioServer } from '../src/server.mjs';
+import { VALID_EDGE_KINDS } from '../src/contracts.mjs';
 import { createLeaseManager } from '../src/leases.mjs';
 import { createProfileStore } from '../src/profile.mjs';
 import { createSealedStore } from '../src/sealed.mjs';
@@ -323,6 +324,15 @@ test('Links show the note that somebody wrote on them', () => {
   assert.match(list('Measured in March'), /Measured in March/);
   assert.equal(list('derived_from'), 'Twobuilds on this card');
   assert.equal(list('auto:shared-context'), 'Twobuilds on this card');
+});
+
+test('Every kind of link that the server knows has a text in both directions', () => {
+  const { dictionaries } = loadTexts();
+  for (const kind of VALID_EDGE_KINDS) {
+    for (const key of ['link.' + kind, 'link.' + kind + '.in']) assert.ok(dictionaries.en[key] && dictionaries.tr[key], key);
+  }
+  // The owner can choose each of them, except the one that only appears when cards are merged.
+  assert.deepEqual([...plain(openClient().run('edgeKinds')), 'compacted_from'].sort(), [...VALID_EDGE_KINDS].sort());
 });
 
 test('Review says what an agent wants to do with a card', () => {

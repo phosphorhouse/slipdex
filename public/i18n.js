@@ -165,6 +165,8 @@
     ['link.relates_to.in', 'is related', 'ilişkili'],
     ['link.derived_from', 'comes from', 'şundan türedi'],
     ['link.derived_from.in', 'builds on this card', 'bu karttan türedi'],
+    ['link.compacted_from', 'sums up', 'özetler'],
+    ['link.compacted_from.in', 'sums up this card', 'bu kartı özetler'],
     ['link.blocks', 'blocks', 'engeller'],
     ['link.blocks.in', 'blocks this card', 'bu kartı engeller'],
 
