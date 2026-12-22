@@ -51,10 +51,9 @@ function requireWrite() {
 
 async function refreshMemory() {
   if (mode === 'live') {
-    const [graph, proposals, hygiene, vaults] = await Promise.all([api('/graph'), api('/proposals'), api('/hygiene'), api('/vaults')]);
+    const [graph, proposals, vaults] = await Promise.all([api('/graph'), api('/proposals'), api('/vaults')]);
     state.graph = normalizeGraph(graph);
     state.proposals = all(proposals.proposals);
-    state.hygiene = hygiene;
     state.vaults = all(vaults.vaults);
   }
   pack = startSummary = null;
@@ -62,6 +61,10 @@ async function refreshMemory() {
   rebuildGraph();
   buildNav();
   await loadCards();
+  if (mode !== 'live') return;
+  // In Review the change should be gone from the list right away. Elsewhere only the number in the menu depends on it.
+  if (active === 'review') await loadChecks();
+  else void loadChecks();
 }
 
 /** Shows the changed card again when the cards view is open. */

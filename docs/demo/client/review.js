@@ -2,6 +2,8 @@
 
 // Everything that waits for the owner: suggestions, conflicts, expired cards, and things to improve.
 
+let checksVersion = 0;
+
 function auditFindings(audit) {
   return all(audit?.findings);
 }
@@ -54,6 +56,21 @@ function reviewItems() {
 function decisionCount() {
   const { proposals, people, conflicts, expired, problems } = reviewItems();
   return proposals.length + people.length + conflicts.length + expired.length + problems.length;
+}
+
+/** Loads the conflicts, expired cards and other findings, and shows them wherever they matter. */
+async function loadChecks() {
+  const version = ++checksVersion;
+  try {
+    const hygiene = await api('/hygiene');
+    if (version !== checksVersion) return;
+    state.hygiene = hygiene;
+  } catch (error) {
+    if (version === checksVersion) notify(error.message);
+    return;
+  }
+  buildNav();
+  if (active === 'review') renderReview();
 }
 
 async function applyFix(payload, message) {
@@ -175,6 +192,7 @@ function renderReview() {
   const later = items.improvements.length + items.unused.length + items.repeated.length;
   const safe = [...items.problems, ...items.improvements].filter(safeFix).length;
   const doctor = state.hygiene?.doctor || state.doctor || {};
+  const checking = !state.hygiene;
   $('review').replaceChildren(...[
     heading('review', t('nav.review'), waiting ? t('review.waiting', { count: fmt.format(waiting) }) : ''),
     ...(waiting ? [
@@ -207,9 +225,10 @@ function renderReview() {
         ]);
       })),
       reviewGroup(t('review.problems'), t('review.problemsHelp'), items.problems.map(findingRow)),
-    ] : [el('div', { className: 'empty-state' }, [
+    ] : checking ? [] : [el('div', { className: 'empty-state' }, [
       el('strong', { text: t('review.nothing') }), text(t('review.nothingHelp')),
     ])]),
+    checking && mode === 'live' && empty(t('review.checking')),
     later > 0 && el('section', { className: 'review-later' }, [
       el('h2', { text: t('review.later') }), text(t('review.laterHelp'), 'muted'),
       items.improvements.length > 0 && foldout(t('review.improve'), items.improvements.map(findingRow), { count: items.improvements.length }),
@@ -218,7 +237,7 @@ function renderReview() {
       items.repeated.length > 0 && foldout(t('review.repeated'), [text(t('review.repeatedHelp'), 'muted'), ...items.repeated.map((item) =>
         reviewRow(titleOf(item), t('review.repeatedTimes', { count: fmt.format(item.repeatCount) }), [openButton(item)]))], { count: items.repeated.length }),
     ]),
-    foldout(t('review.technical'), [
+    !checking && foldout(t('review.technical'), [
       text(t('review.checked', { cards: fmt.format(state.hygiene?.audit?.totalSlipsAudited ?? 0), score: fmt.format(state.hygiene?.audit?.score ?? 100) })),
       text(t(doctor.ok === false ? 'review.storageBad' : 'review.storageOk') + (doctor.sqliteVersion ? ' SQLite ' + doctor.sqliteVersion + '.' : '')),
       el('div', { className: 'actions' }, [

@@ -216,6 +216,7 @@
 
     // Review
     ['review.waiting', '{count:thing needs/things need} your decision', '{count} konu kararınızı bekliyor'],
+    ['review.checking', 'Comparing your cards with each other', 'Kartlarınız birbiriyle karşılaştırılıyor'],
     ['review.open', 'Open card', 'Kartı aç'],
     ['review.compare', 'Look at it', 'İncele'],
     ['review.showMore', 'Show {count} more', '{count} tane daha göster'],

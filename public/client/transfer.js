@@ -86,7 +86,7 @@ function renderTransfer() {
           field(t('transfer.direction'), select('direction', [['export', t('transfer.out')], ['import', t('transfer.in')]], direction)),
           field(t('transfer.format'), select('format', adapters.map((name) => [name, t('format.' + name)]), bridgeReport?.format || 'obsidian')),
           field(t('card.vault'), select('vault', vaultNames().map((name) => [name, vaultLabel(name)]), bridgeReport?.vault || 'engineering')),
-          field(t('transfer.path'), input('targetPath', bridgeReport?.path || './slipdex-export', { required: true, maxlength: 260, spellcheck: 'false' })),
+          field(t('transfer.path'), input('targetPath', bridgeReport?.path || '~/slipdex-export', { required: true, maxlength: 260, spellcheck: 'false' })),
           el('div', { className: 'span-all' }, check('dryRun', t('transfer.dryRun'), true)),
           el('div', { className: 'span-all' }, check('includeSharedProfile', t('transfer.withProfile'), false)),
         ], async (data) => {

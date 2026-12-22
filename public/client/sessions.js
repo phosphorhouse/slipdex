@@ -121,7 +121,7 @@ function renderSessions() {
           $('sessions').querySelector('[name="harness"]').focus();
         },
       }))),
-    !list.length ? el('div', { className: 'empty-state' }, [el('strong', { text: t('sessions.none') }), text(t('sessions.noneHelp'))]) :
+    mode === 'unavailable' ? '' : !list.length ? el('div', { className: 'empty-state' }, [el('strong', { text: t('sessions.none') }), text(t('sessions.noneHelp'))]) :
       el('div', { className: 'split session-split', 'data-reading': String(Boolean(known)) }, [
         el('div', { className: 'card-list session-list' }, list.map((session) => el('button', {
           type: 'button', className: 'card-row', 'data-key': session.sessionId, 'aria-pressed': String(timeline?.sessionId === session.sessionId),

@@ -981,17 +981,20 @@ function jaccard(setA, setB) {
   return union === 0 ? 0 : inter / union;
 }
 
+/** What a text says to do or not to do. Audits compare every pair, so this is worked out once per entry. */
+function directiveOf(text) {
+  const folded = foldTurkish(text);
+  const forbids = /\b(?:never|avoid|dont|don't|ban)\b/.test(folded);
+  const demands = !forbids && /\b(?:always|must|use|prefer)\b/.test(folded);
+  return { forbids, demands, words: nonStopwordTokenSet(folded) };
+}
+
+function directivesConflict(a, b) {
+  return ((a.demands && b.forbids) || (b.demands && a.forbids)) && jaccard(a.words, b.words) >= 0.4;
+}
+
 function isDirectiveConflict(aText, bText) {
-  const normA = foldTurkish(aText);
-  const normB = foldTurkish(bText);
-  const posRe = /\b(?:always|must|use|prefer)\b/;
-  const negRe = /\b(?:never|avoid|dont|don't|ban)\b/;
-  const aPos = posRe.test(normA) && !negRe.test(normA);
-  const bNeg = negRe.test(normB);
-  const bPos = posRe.test(normB) && !negRe.test(normB);
-  const aNeg = negRe.test(normA);
-  if (!((aPos && bNeg) || (bPos && aNeg))) return false;
-  return jaccard(nonStopwordTokenSet(normA), nonStopwordTokenSet(normB)) >= 0.4;
+  return directivesConflict(directiveOf(aText), directiveOf(bText));
 }
 
 function compactClusters(rows, { domain, similarityThreshold, ageCutoff, stats }) {
@@ -6510,13 +6513,14 @@ export function createSlipdexStore(opts = {}) {
         const settled = settledPairs(db);
         for (const group of byDomain.values()) {
           const flaggedDuplicatePairs = new Set();
+          const wordsOf = new Map(group.map((slip) => [slip.id, nonStopwordTokenSet(slip.text)]));
+          const directives = group.map((slip) => directiveOf(slip.text));
           for (let i = 0; i < group.length; i += 1) {
-            const aTok = nonStopwordTokenSet(group[i].text);
+            const aTok = wordsOf.get(group[i].id);
             for (let j = i + 1; j < group.length; j += 1) {
               if (settled.has(pairKey(group[i].id, group[j].id))) continue;
-              const bTok = nonStopwordTokenSet(group[j].text);
-              const sim = jaccard(aTok, bTok);
-              if (sim >= 0.72 || isDirectiveConflict(group[i].text, group[j].text)) {
+              const sim = jaccard(aTok, wordsOf.get(group[j].id));
+              if (sim >= 0.72 || directivesConflict(directives[i], directives[j])) {
                 const pairMin = Math.min(group[i].id, group[j].id);
                 const pairMax = Math.max(group[i].id, group[j].id);
                 flaggedDuplicatePairs.add(`${pairMin}:${pairMax}`);
@@ -6537,7 +6541,7 @@ export function createSlipdexStore(opts = {}) {
           for (let i = 0; i < decisions.length; i += 1) {
             const a = decisions[i];
             const aTags = new Set(a.tags.filter((t) => !GENERIC_AUTO_LINK_TAGS.has(t)));
-            const aTok = nonStopwordTokenSet(a.text);
+            const aTok = wordsOf.get(a.id);
             for (let j = i + 1; j < decisions.length; j += 1) {
               const b = decisions[j];
               const pairKey = a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
@@ -6547,7 +6551,7 @@ export function createSlipdexStore(opts = {}) {
               const bTags = new Set(b.tags.filter((t) => !GENERIC_AUTO_LINK_TAGS.has(t)));
               let sharedTags = 0;
               for (const t of aTags) if (bTags.has(t)) sharedTags += 1;
-              const sim = jaccard(aTok, nonStopwordTokenSet(b.text));
+              const sim = jaccard(aTok, wordsOf.get(b.id));
               const olderIsTentative = older.tentative || older.confidence < 0.8;
               const hasOverlap =
                 (sharedTags >= 2 && (sim >= 0.15 || olderIsTentative)) ||
@@ -7219,12 +7223,13 @@ export function createSlipdexStore(opts = {}) {
           });
         }
 
+        const directives = slips.map((slip) => directiveOf(slip.text));
         for (let i = 0; i < slips.length; i += 1) {
           for (let j = i + 1; j < slips.length; j += 1) {
             if (slips[i].domain !== slips[j].domain) continue;
             const key = pairKey(slips[i].id, slips[j].id);
             if (seenPairs.has(key)) continue;
-            if (isDirectiveConflict(slips[i].text, slips[j].text)) {
+            if (directivesConflict(directives[i], directives[j])) {
               seenPairs.add(key);
               contradictionCandidates.push({
                 vault: v.name,

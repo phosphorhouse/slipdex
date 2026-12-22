@@ -13,6 +13,7 @@ All notable changes to Slipdex are documented in this file.
 
 ### Changed
 - **Search understands loosely worded questions:** Word forms, Turkish endings and common synonyms match. Hits that share only some words are marked `"match": "partial"` and limited in number.
+- **Studio opens a large memory without waiting for the checks:** Cards appear first. With 2,000 cards the checks themselves take about 0.5 s instead of 3.5 s.
 - **The Studio client is split into files under `public/client/`.** There is still no build step and no runtime dependency.
 
 ### Fixed
