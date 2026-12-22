@@ -9,11 +9,12 @@ import { importExternal } from '../src/interop.mjs';
 import { createLeaseManager } from '../src/leases.mjs';
 import { syncMemoryPacks } from '../src/packs.mjs';
 import { buildMemoryRadar } from '../src/radar.mjs';
-import { queryConcepts } from '../src/search-text.mjs';
+import { conceptWeight, queryConcepts } from '../src/search-text.mjs';
 import { createSlipdexStore } from '../src/store.mjs';
 import { blindCases } from './fixtures/recall-blind-cases.mjs';
 import { everydayCases, subjectlessQuestions } from './fixtures/recall-everyday-cases.mjs';
 import { cases, measureRecall, seedRecallFixture } from './fixtures/recall-cases.mjs';
+import { meaningMisses, reportedCases, unseenMeaningCases } from './fixtures/recall-meaning-cases.mjs';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin');
 const human = { actor: 'human', sessionId: 'recall-quality', harness: 'cli' };
@@ -133,6 +134,23 @@ test('a word with two meanings does not connect the words for each of them', (t)
   assert.equal(find('Each transaction has a number', 'işlem nerede'), 'full');
   // "Client" may be a customer or a program. On its own that is only a hint.
   assert.equal(find('The client closes idle connections', 'which customer'), 'partial');
+});
+
+test('recall accepts an ending on a word but not another word that starts the same', (t) => {
+  const fit = (term, word) => conceptWeight({ terms: [{ term, weight: 1 }] }, [word]);
+  for (const [term, word] of [
+    ['test', 'testing'], ['commit', 'committed'], ['week', 'weekly'], ['fts', 'fts5'], ['log', 'loglarin'], ['kart', 'kartlarimin'],
+    ['sunucu', 'sunucularimizdaki'], ['kilit', 'kilitlendi'], ['sakla', 'saklanmaz'], ['postgres', 'postgresql'],
+  ]) assert.ok(fit(term, word) >= 0.7, `${word} is a form of ${term}`);
+  for (const [term, word] of [
+    ['soft', 'software'], ['port', 'portfolio'], ['form', 'format'], ['file', 'filename'], ['time', 'timeline'], ['log', 'login'],
+    ['test', 'testere'], ['kart', 'kartal'], ['bug', 'bugun'],
+  ]) assert.equal(fit(term, word), 0, `${word} is not a form of ${term}`);
+  const { store } = openStore(t);
+  assert.deepEqual(meaningMisses(store, [...reportedCases, ...unseenMeaningCases]), []);
+  // A single word may still be half typed.
+  store.rememberSlip({ kind: 'fact', domain: 'notes', text: 'Interpolation is linear.' }, human);
+  assert.equal(store.recallSlips('inter', { noTouch: true }).hits.length, 1);
 });
 
 test('recall connects retries and duplicates with idempotent handling', (t) => {

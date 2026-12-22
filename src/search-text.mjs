@@ -76,7 +76,7 @@ const GLOSSARY = [
   ['bug', 'defect', 'hata', 'sorun'],
   ['fix', 'solution', 'cozum', 'duzelt'],
   ['test', 'sinama'],
-  ['slow', 'performance', 'yavas', 'performans'],
+  ['slow', 'performance', 'perf', 'yavas', 'performans'],
   ['fast', 'quick', 'hizli', 'cabuk'],
   ['lock', 'busy?', 'kilit'],
   ['index', 'dizin', 'indeks'],
@@ -136,6 +136,7 @@ const GLOSSARY = [
   ['review', 'inceleme', 'gozden gecir'],
   ['branch', 'dal'],
   ['package', 'dependency', 'library', 'paket', 'bagimlilik', 'kutuphane'],
+  ['repository', 'repo'], ['administrator', 'admin'], ['documentation', 'docs'], ['specification', 'spec'],
   ['package manager', 'npm', 'pnpm', 'yarn', 'paket yoneticisi'],
   ['version', 'surum'],
   ['install', 'setup', 'kur', 'kurulum'],
@@ -277,7 +278,7 @@ function phraseAt(tokens, start) {
 }
 
 /**
- * @typedef {{ word: string, terms: Array<{ term: string, weight: number, exact?: boolean, softened?: boolean }>, code: boolean }} QueryConcept
+ * @typedef {{ word: string, terms: Array<{ term: string, weight: number, exact?: boolean, typed?: boolean, softened?: boolean }>, code: boolean }} QueryConcept
  * @param {string[]} tokens folded query words, in order
  * @param {{ exactTerms?: Set<string> }} [options] terms such as `cpp` that must never match as a prefix
  * @returns {QueryConcept[]} empty when the question names no subject
@@ -311,6 +312,7 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
     }
     const code = exactTerms.has(word) || /\d/.test(word);
     add(word, 1, exactTerms.has(word));
+    if (tokens.length === 1) weights.get(word).typed = true;
     if (!code) {
       const english = englishStems(word);
       for (const stem of english) add(stem, 0.95);
@@ -332,15 +334,36 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
   return concepts;
 }
 
+// A number at the end is a version: "fts5" and "python3".
+const ENGLISH_TAIL = /^(?:\d+|e?s|e?d|ings?|e?rs?|ors?|ly)$/;
+// Plural, owner, case and "-ki" or "-dir", in the only order that Turkish allows: "-larimizdaki", but not "-line" or "-name".
+const TURKISH_NOUN_TAIL = /^(?:l[iu]$|l[iu][kg]|s[iu]z)?(?:l[ae]r)?(?:[iu]?[mn](?:[iu]z)?|s?[iu])?(?:n?[iu]n|[yn]?[iu]|[yn]?[ae]|n?[dt][ae]n?|(?:y|(?<![iu]))l[ae])?(?:ki|[dt][iu]r)?$/;
+// Passive, negation, tense and person: "-lanmiyor", "-ildi", "-meliyiz", "-diginda".
+const TURKISH_VERB_TAIL = /^(?:l[ae])?(?:[iu]?[ln]|[dt][iu]r|t)?(?:m[ae]?)?(?:[iu]?yor|m[iu]s|m[ae]z|[aeiu]?r|m[ae]l[iu]|s[ae]|[dt][iu]|y?[iu]p|y?[ae]bil[iu]r)(?:y?[iu][mz]|[mnk]|s[iu]n(?:[iu]z)?|l[ae]r|d[iu])?$/;
+const TURKISH_VERBAL_NOUN = /^(?:l[ae])?(?:[iu]?[ln]|[dt][iu]r|t)?(?:m[ae])?(?:m[ae]k?|y?[ae]n|[dt][iu][kg]|y?[ae]c[ae][kg])/;
+
+/** True when `word` is `term` with a grammatical ending, so "tests" and "testleri" for "test" but not "testere". */
+function isInflected(term, word) {
+  const tail = word.slice(term.length);
+  // "Committed" doubles the last letter of "commit".
+  if (ENGLISH_TAIL.test(tail) || (tail[0] === term.at(-1) && ENGLISH_TAIL.test(tail.slice(1)))) return true;
+  return TURKISH_NOUN_TAIL.test(tail) || TURKISH_VERB_TAIL.test(tail) || TURKISH_NOUN_TAIL.test(tail.replace(TURKISH_VERBAL_NOUN, ''));
+}
+
 /** How well one stored word stands for a query term: 1 for the same word, less for a longer word. */
-function termFit({ term, exact, softened }, word) {
+function termFit({ term, typed, exact, softened }, word) {
   if (word === term) return softened ? 0 : 1;
-  if (exact || !word.startsWith(term)) return 0;
+  if (exact || term.length < 3 || !word.startsWith(term)) return 0;
   if (softened && !/[aeiu]/.test(word[term.length])) return 0;
   const extra = word.length - term.length;
-  if (term.length >= 5) return extra <= 5 ? 0.92 : 0.8;
-  if (term.length === 4) return extra <= 4 ? 0.88 : 0.5;
-  return term.length === 3 && extra <= 2 ? 0.75 : 0;
+  if (term.length === 3 && extra > 2 && !/^l[ae]r/.test(word.slice(3))) return 0;
+  // "Login" is not a form of "log", and "bugün" (today) is not a form of "bug".
+  const ownMeaning = term.length < 5 && (GLOSSARY_WORDS.has(word) || QUERY_FILLERS.has(word));
+  if (!ownMeaning && isInflected(term, word)) return term.length >= 5 ? 0.92 : term.length === 4 ? 0.88 : 0.75;
+  // Six equal letters are rarely a coincidence ("config" and "configuration"), four often are ("soft" and "software").
+  // Someone who types a single word may not have finished it.
+  if (term.length >= 6 || (typed && term.length >= 4)) return 0.8;
+  return term.length === 5 ? HINT_WEIGHT : 0;
 }
 
 /** Best weight of a concept in an entry, from 0 (absent) to 1 (the exact word). */
