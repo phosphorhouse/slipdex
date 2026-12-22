@@ -31,6 +31,7 @@ import { createLeaseManager } from './leases.mjs';
 import { derivePassphraseKey, zeroBuffer } from './crypto.mjs';
 import { seedDemoWorkspace } from './demo-seed.mjs';
 import { readStudioAssets } from './studio-assets.mjs';
+import { buildMemoryRadar } from './radar.mjs';
 import { discoverExternalMemorySources, exportExternal, importExternal } from './interop.mjs';
 import { harvestSessions } from './harvest.mjs';
 import {
@@ -1585,6 +1586,40 @@ export async function startStudioServer({
       }
 
       // Slips, Revisions, Proposals, Edges, Graph, Context-Pack
+      // The card list: newest change first, across every open vault unless one is named.
+      if (method === 'GET' && pathname === '/api/v1/cards') {
+        const query = validateQuery(parsedUrl.searchParams, {
+          allowed: ['vault', 'state', 'expired', 'verified', 'kind', 'domain', 'tag', 'q', 'limit', 'cursor'],
+          rules: {
+            state: (value) => ['active', 'superseded', 'archived'].includes(value) ? null : 'Expected active, superseded or archived.',
+            expired: (value) => ['hide', 'only'].includes(value) ? null : 'Expected hide or only.',
+            verified: (value) => ['yes', 'no'].includes(value) ? null : 'Expected yes or no.',
+          },
+        });
+        sendJson(res, 200, store.browseSlips({
+          vault: query.vault ? normalizeVaultName(query.vault) : undefined,
+          state: query.state,
+          includeExpired: query.expired !== 'hide',
+          onlyExpired: query.expired === 'only',
+          verified: query.verified ? query.verified === 'yes' : undefined,
+          kind: query.kind, domain: query.domain, tag: query.tag, q: query.q?.trim() || undefined,
+          limit: query.limit, cursor: query.cursor,
+          ctx: humanCtx,
+        }));
+        return;
+      }
+
+      // Exactly the text an agent receives when a session starts in this project.
+      if (method === 'GET' && pathname === '/api/v1/start-summary') {
+        const { project } = validateQuery(parsedUrl.searchParams, { allowed: ['project'] });
+        const summary = buildMemoryRadar({
+          store, profileStore, cwd: null, project: project || 'global',
+          ctx: { actor: 'agent', sessionId: 'studio-pack-sim', harness: 'web-ui', offTheRecord: humanCtx.offTheRecord },
+        });
+        sendJson(res, 200, { project: summary.projectSlug, markdown: summary.markdown, estimatedTokens: summary.estimatedTokens });
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/v1/slips') {
         const vault = normalizeVaultName(parsedUrl.searchParams.get('vault') || 'engineering');
         const state = parsedUrl.searchParams.get('state') || 'active';

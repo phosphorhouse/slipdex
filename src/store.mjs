@@ -72,6 +72,8 @@ const PROTECTED_VAULTS = Object.freeze(['sealed-journal', 'personal-profile']);
 export const HYGIENE_FIX_ACTIONS = Object.freeze([
   'rebuild-fts', 'prune-broken-files', 'archive-low-signal', 'supersede-duplicate', 'fix-all-safe',
 ]);
+/** Label on a `relates_to` link that records "a person looked at this pair and both entries are right". */
+export const BOTH_RIGHT_LABEL = 'both are right';
 export const CLEANUP_SCOPES = Object.freeze(['cache', 'stale', 'vault', 'all']);
 const HYGIENE_PROMPT_INSTRUCTIONS = {
   'BRAIN-001': ['Review secret-bearing fields privately and remove all credentials.', '--title "<safe title>" --text "<safe text>" --fix "<safe fix>" --rationale "<safe rationale>" --alternatives "<safe alternatives>"'],
@@ -81,6 +83,18 @@ const HYGIENE_PROMPT_INSTRUCTIONS = {
   'BRAIN-007': ['Distill the slip into a focused entry under 2000 characters.', '--text "<concise text>"'],
   'BRAIN-009': ['Confirm whether this older or tentative entry was superseded by newer guidance; archive, supersede, or verify it.', '--text "<updated verified guidance>"'],
 };
+
+/** Pairs that a person already judged compatible, as `smallerId:largerId`. */
+function settledPairs(db) {
+  const rows = db
+    .prepare("SELECT from_id, to_id FROM memory_edges WHERE edge_kind = 'relates_to' AND label = ? AND invalidated_at IS NULL")
+    .all(BOTH_RIGHT_LABEL);
+  return new Set(rows.map((row) => pairKey(Number(row.from_id), Number(row.to_id))));
+}
+
+function pairKey(a, b) {
+  return `${Math.min(a, b)}:${Math.max(a, b)}`;
+}
 
 function isLowSignal(text) {
   const trimmed = String(text || '').trim();
@@ -1983,6 +1997,28 @@ export function createSlipdexStore(opts = {}) {
     return result;
   }
 
+  /**
+   * Every text vault the caller may read without naming it: all of them for a person, the open ones and
+   * the ones with a lease for an agent. `authorizeVaults` without a name means only `engineering`.
+   */
+  function readableVaults(ctx = {}) {
+    const actor = ctx.actor || 'agent';
+    const otr = isOffTheRecordActive(ctx);
+    if (otr && !fs.existsSync(paths.catalogPath)) return [];
+    const readOnly = otr || (!catalogRw && fs.existsSync(paths.catalogPath));
+    const vaults = [];
+    for (const row of getAllVaultRows({ readOnly })) {
+      const access = checkVaultLease(row, {
+        explicitVault: actor === 'human',
+        operation: 'read',
+        actor,
+        sessionId: ctx.sessionId,
+      });
+      if (access.allowed) vaults.push(toVaultMeta(row, { locked: false, filterTags: access.filterTags }));
+    }
+    return vaults;
+  }
+
   function requireAuthorizedVault(
     vaultName,
     { operation = 'read', ctx = {}, tags = [], allowDeferredTagCheck = false, autoCreateMode = null } = {}
@@ -3859,7 +3895,7 @@ export function createSlipdexStore(opts = {}) {
    */
   function listSlips({
     vault = 'engineering', state = 'active', kind, domain, tag, q, pinned = false, includeExpired = true,
-    order = 'id', limit = 50, cursor = 0, ctx = {},
+    onlyExpired = false, verified, order = 'id', before, limit = 50, cursor = 0, ctx = {},
   } = {}) {
     const vaultMeta = requireAuthorizedVault(vault, { operation: 'read', ctx });
     const readOnly = isOffTheRecordActive(ctx) || !vaultRwHandles.has(vaultMeta.vaultId);
@@ -3887,7 +3923,19 @@ export function createSlipdexStore(opts = {}) {
         const clauses = ['m.id > ?'];
         const params = [recentFirst ? 0 : safeCursor];
 
+        if (before) {
+          clauses.push('(m.updated_at < ? OR (m.updated_at = ? AND m.id < ?))');
+          params.push(before.updatedAt, before.updatedAt, before.id);
+        }
         if (pinned) clauses.push("json_extract(r.body_json, '$.pinned') = 1");
+        if (typeof verified === 'boolean') {
+          clauses.push('r.human_verified = ?');
+          params.push(verified ? 1 : 0);
+        }
+        if (onlyExpired) {
+          clauses.push("json_extract(r.body_json, '$.expiresAt') <= ?");
+          params.push(Date.now());
+        }
         if (!includeExpired) {
           clauses.push("COALESCE(json_extract(r.body_json, '$.expiresAt'), ?) > ?");
           params.push(Number.MAX_SAFE_INTEGER, Date.now());
@@ -3963,6 +4011,38 @@ export function createSlipdexStore(opts = {}) {
     );
 
     return res || { items: [], nextCursor: null };
+  }
+
+  /**
+   * Newest change first, across one vault or every vault the caller may read. With a search text, active
+   * entries come back ranked like recall; other states are matched word by word. Pass `nextCursor` back
+   * as `cursor` for the next page.
+   */
+  function browseSlips({ vault, state = 'active', kind, domain, tag, q, includeExpired = true, onlyExpired = false, verified, limit = 50, cursor, ctx = {} } = {}) {
+    const safeLimit = Math.max(1, Math.min(100, Math.trunc(Number(limit) || 50)));
+    if (q && state === 'active' && !onlyExpired) {
+      const { hits } = recallSlips(q, {
+        vault, kind, domain, tags: tag ? [tag] : undefined, limit: safeLimit, includeExpired, everyVault: true, noTouch: true, ctx,
+      });
+      return { items: hits.filter((hit) => typeof verified !== 'boolean' || hit.humanVerified === verified), nextCursor: null };
+    }
+
+    let last = null;
+    if (cursor) {
+      const match = /^(\d+)~(\d+)~(.+)$/.exec(String(cursor));
+      if (!match) throw new SlipdexError('INVALID_CURSOR', 'Unknown list position; start again from the first page', { status: 422, exitCode: 2 });
+      last = { updatedAt: Number(match[1]), id: Number(match[2]), vault: match[3] };
+    }
+    const names = vault ? [vault] : readableVaults(ctx).map((meta) => meta.name).sort();
+    const found = names.flatMap((name) => listSlips({
+      vault: name, state, kind, domain, tag, q, includeExpired, onlyExpired, verified, order: 'recent', limit: safeLimit + 1, ctx,
+      // Entries changed in the same millisecond are ordered by vault name, then by falling id.
+      before: last && { updatedAt: last.updatedAt, id: name === last.vault ? last.id : name > last.vault ? Number.MAX_SAFE_INTEGER : 0 },
+    }).items);
+    found.sort((a, b) => b.updatedAt - a.updatedAt || (a.vault < b.vault ? -1 : a.vault > b.vault ? 1 : b.id - a.id));
+    const items = found.slice(0, safeLimit);
+    const end = items.at(-1);
+    return { items, nextCursor: found.length > safeLimit ? `${end.updatedAt}~${end.id}~${end.vault}` : null };
   }
 
   function editSlip(vaultName, id, patch, ctx = {}) {
@@ -4740,7 +4820,7 @@ export function createSlipdexStore(opts = {}) {
     const otr = isOffTheRecordActive(ctx);
     const vaults = vault
       ? [requireAuthorizedVault(vault, { operation: 'read', ctx })]
-      : authorizeVaults({ actor, sessionId: ctx.sessionId, offTheRecord: otr, operation: 'read' });
+      : readableVaults(ctx);
 
     const out = [];
     for (const v of vaults) {
@@ -5514,13 +5594,13 @@ export function createSlipdexStore(opts = {}) {
 
   function recallSlips(
     query,
-    { vault, project, kind, domain, tags, limit = 8, includeSuperseded = false, includeExpired, noTouch = false, ctx = {} } = {}
+    { vault, project, kind, domain, tags, limit = 8, includeSuperseded = false, includeExpired, everyVault = false, noTouch = false, ctx = {} } = {}
   ) {
     const otr = isOffTheRecordActive(ctx);
     const actor = ctx.actor || 'agent';
     const safeLimit = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 8)));
 
-    const authorized = authorizeVaults({
+    const authorized = everyVault && !vault ? readableVaults(ctx) : authorizeVaults({
       requestedVault: vault,
       project,
       explicitVault: Boolean(vault),
@@ -5819,23 +5899,7 @@ export function createSlipdexStore(opts = {}) {
         }
       }
     } else {
-      const readOnly = otr || (!catalogRw && fs.existsSync(paths.catalogPath));
-      if (!otr || fs.existsSync(paths.catalogPath)) {
-        const allRows = getAllVaultRows({ readOnly });
-        for (const row of allRows) {
-          if (row.store_kind !== 'text') continue;
-          const explicit = actor === 'human';
-          const access = checkVaultLease(row, {
-            explicitVault: explicit,
-            operation: 'read',
-            actor,
-            sessionId: ctx.sessionId,
-          });
-          if (access.allowed) {
-            authorized.push(toVaultMeta(row, { locked: false, filterTags: access.filterTags }));
-          }
-        }
-      }
+      authorized = readableVaults(ctx);
     }
 
     const filterDomain = domain ? normalizeDomain(domain) : null;
@@ -6174,22 +6238,7 @@ export function createSlipdexStore(opts = {}) {
         offTheRecord: otr,
       });
     } else {
-      const readOnly = otr || (!catalogRw && fs.existsSync(paths.catalogPath));
-      if (!otr || fs.existsSync(paths.catalogPath)) {
-        const rows = getAllVaultRows({ readOnly });
-        for (const row of rows) {
-          if (row.store_kind !== 'text') continue;
-          const access = checkVaultLease(row, {
-            explicitVault: actor === 'human',
-            operation: 'read',
-            actor,
-            sessionId: ctx.sessionId,
-          });
-          if (access.allowed) {
-            vaults.push(toVaultMeta(row, { locked: false, filterTags: access.filterTags }));
-          }
-        }
-      }
+      vaults = readableVaults(ctx);
     }
 
     const domainCounts = new Map();
@@ -6323,13 +6372,7 @@ export function createSlipdexStore(opts = {}) {
           sessionId: ctx.sessionId,
           offTheRecord: otr,
         })
-      : authorizeVaults({
-          explicitVault: false,
-          operation: 'read',
-          actor,
-          sessionId: ctx.sessionId,
-          offTheRecord: otr,
-        });
+      : readableVaults(ctx);
 
     for (const v of vaults) {
       const readOnly = otr || !vaultRwHandles.has(v.vaultId);
@@ -6462,11 +6505,13 @@ export function createSlipdexStore(opts = {}) {
         }
 
         const nowAuditMs = Date.now();
+        const settled = settledPairs(db);
         for (const group of byDomain.values()) {
           const flaggedDuplicatePairs = new Set();
           for (let i = 0; i < group.length; i += 1) {
             const aTok = nonStopwordTokenSet(group[i].text);
             for (let j = i + 1; j < group.length; j += 1) {
+              if (settled.has(pairKey(group[i].id, group[j].id))) continue;
               const bTok = nonStopwordTokenSet(group[j].text);
               const sim = jaccard(aTok, bTok);
               if (sim >= 0.72 || isDirectiveConflict(group[i].text, group[j].text)) {
@@ -7082,13 +7127,7 @@ export function createSlipdexStore(opts = {}) {
           sessionId: ctx.sessionId,
           offTheRecord: otr,
         })
-      : authorizeVaults({
-          explicitVault: false,
-          operation: 'read',
-          actor,
-          sessionId: ctx.sessionId,
-          offTheRecord: otr,
-        });
+      : readableVaults(ctx);
 
     const contradictionCandidates = [];
     const codeGateCandidates = [];
@@ -7161,13 +7200,14 @@ export function createSlipdexStore(opts = {}) {
           .prepare("SELECT from_id, to_id, label FROM memory_edges WHERE edge_kind = 'contradicts' AND invalidated_at IS NULL")
           .all();
         const slipById = new Map(slips.map((s) => [s.id, s]));
-        const seenPairs = new Set();
+        const seenPairs = settledPairs(db);
 
         for (const e of explicitEdges) {
           const a = slipById.get(Number(e.from_id));
           const b = slipById.get(Number(e.to_id));
           if (!a || !b) continue;
-          const key = [a.id, b.id].sort((x, y) => x - y).join(':');
+          const key = pairKey(a.id, b.id);
+          if (seenPairs.has(key)) continue;
           seenPairs.add(key);
           contradictionCandidates.push({
             vault: v.name,
@@ -7180,7 +7220,7 @@ export function createSlipdexStore(opts = {}) {
         for (let i = 0; i < slips.length; i += 1) {
           for (let j = i + 1; j < slips.length; j += 1) {
             if (slips[i].domain !== slips[j].domain) continue;
-            const key = [slips[i].id, slips[j].id].sort((x, y) => x - y).join(':');
+            const key = pairKey(slips[i].id, slips[j].id);
             if (seenPairs.has(key)) continue;
             if (isDirectiveConflict(slips[i].text, slips[j].text)) {
               seenPairs.add(key);
@@ -7427,6 +7467,7 @@ export function createSlipdexStore(opts = {}) {
     restoreNativeSlip,
     getSlip,
     listSlips,
+    browseSlips,
     editSlip,
     archiveSlip,
     supersedeSlip,
