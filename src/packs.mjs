@@ -129,6 +129,7 @@ function listAllActiveSlipsInOpenVault(store, vaultName, ctx) {
     const res = store.listSlips({
       vault: vaultName,
       state: 'active',
+      includeExpired: false,
       limit: 200,
       cursor,
       ctx,
@@ -216,6 +217,10 @@ function renderPackSlipMarkdown(slip) {
   }
   if (slip.tentative) {
     badges.push('tentative');
+  }
+  // A pack is a file, so it has to say when a trial ends. Nothing rewrites it on that day.
+  if (slip.expiresAt) {
+    badges.push(`until ${new Date(slip.expiresAt).toISOString().slice(0, 10)}`);
   }
 
   const lines = [`- **[${badges.join(' | ')}]** ${body}`];
@@ -322,6 +327,7 @@ export function listMemoryPackIndex({
   maxPacks = 14,
   maxTitlesPerPack = 3,
   project = null,
+  firstVault = null,
   ctx = {},
 } = {}) {
   if (!store || !store.paths) return [];
@@ -385,7 +391,10 @@ export function listMemoryPackIndex({
         }),
       };
     })
-    .sort((a, b) => (b.count !== a.count ? b.count - a.count : a.label.localeCompare(b.label)))
+    .sort((a, b) =>
+      Number(b.vaultName === firstVault) - Number(a.vaultName === firstVault) ||
+      b.count - a.count ||
+      a.label.localeCompare(b.label))
     .slice(0, safeMaxPacks);
 }
 

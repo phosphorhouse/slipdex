@@ -3514,9 +3514,9 @@ test('17. v0.4 migrates legacy 8-field profile.db, routes routine/role/focus PII
     assert.equal(radar.markdown.includes(CANARY_GATED_PACK), false);
     assert.equal(radar.markdown.includes(CANARY_SEALED_PACK), false);
     assert.ok(radar.markdown.includes('Recent pulse:'));
-    assert.ok(radar.markdown.includes('Memory packs (read via read_file when relevant):'));
-    assert.ok(radar.markdown.includes('/packs/social-launch.md): 1 slip(s) - Schedule launch posts'));
-    assert.ok(radar.markdown.includes('/packs/backend.md): 1 slip(s) - Drain HTTP keep-alive'));
+    assert.ok(/Memory packs \(read via read_file when relevant\) in \S+\/packs\/:/.test(radar.markdown));
+    assert.ok(radar.markdown.includes('- social-launch.md: 1 slip(s) - Schedule launch posts'));
+    assert.ok(radar.markdown.includes('- backend.md: 1 slip(s) - Drain HTTP keep-alive'));
     assert.ok(radar.estimatedTokens <= 540, `Radar must remain <= 540 tokens (got ${radar.estimatedTokens})`);
 
     const packIndex = listMemoryPackIndex({ store: stack.store });
@@ -3541,7 +3541,7 @@ test('17. v0.4 migrates legacy 8-field profile.db, routes routine/role/focus PII
     });
     assert.ok(Array.isArray(midTurn1.injectSteps) && midTurn1.injectSteps.length === 1);
     assert.ok(midTurn1.injectSteps[0].systemMessage.systemMessage.includes('[Slipdex Memory Radar]'));
-    assert.ok(midTurn1.injectSteps[0].systemMessage.systemMessage.includes('/packs/social-launch.md'));
+    assert.ok(midTurn1.injectSteps[0].systemMessage.systemMessage.includes('- social-launch.md: '));
 
     const midTurn2 = runLifecycleHook({
       event: 'pre-invocation',

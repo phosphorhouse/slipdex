@@ -29,6 +29,8 @@ import {
 } from './contracts.mjs';
 import { onlineBackup, openSqlite, withImmediateTx } from './driver.mjs';
 import { classifyIngest, enforceSecretGuard, synthesizeTitle } from './classifier.mjs';
+import { auditMemoryFiles } from './audit-files.mjs';
+import { conceptMatchExpression, conceptWeight, queryConcepts, similarWords } from './search-text.mjs';
 import { inspectCompiledPackState, syncMemoryPacks, updateHooklessClientPackIndexes } from './packs.mjs';
 
 const GENERIC_AUTO_LINK_TAGS = new Set(['general', 'note', 'fact']);
@@ -58,6 +60,11 @@ const TECH_SYMBOLS = new Map([
 ]);
 const TECH_SYMBOL_RE = /(?<![\p{L}\p{N}_])(?:c\+\+|c#|f#|\.net|node\.js|next\.js)(?![\p{L}\p{N}_+#]|\.[\p{L}\p{N}_])/giu;
 const TECH_ALIASES = new Set(TECH_SYMBOLS.values());
+
+// A hit that shares one word with a longer question is returned as a "partial" match, or not at all.
+const FULL_MATCH_COVERAGE = 0.25;
+const PARTIAL_MATCH_COVERAGE = 0.12;
+const MAX_PARTIAL_MATCHES = 3;
 
 const NINETY_DAYS_MS = 90 * 86_400_000;
 const HOOK_SESSION_MAX_AGE_MS = 30 * 86_400_000;
@@ -900,6 +907,45 @@ function buildFtsMatchQuery(rawQuery) {
     .join(' OR ');
 }
 
+/** True once the time limit that was set with --ttl or expiresAt has passed. */
+export function isExpiredSlip(slip, now = Date.now()) {
+  return Boolean(slip?.expiresAt) && slip.expiresAt <= now;
+}
+
+/** Words of the full-text index, used only to look up a query word that matches nothing. */
+function indexedWords(db) {
+  try {
+    db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS temp.current_fts_words USING fts5vocab('main', 'current_fts', 'row')");
+    return db.prepare('SELECT term FROM temp.current_fts_words LIMIT 40000').all().map((row) => row.term);
+  } catch {
+    // intentional: spelling help is optional and must never break a search
+    return [];
+  }
+}
+
+/**
+ * Give every query concept its share of the score. Rare words say more about the wanted entry than
+ * common ones, and a word that the vault does not know is retried as a typing mistake.
+ */
+function weighQueryConcepts(db, concepts) {
+  const count = db.prepare('SELECT COUNT(*) AS n FROM current_fts WHERE current_fts MATCH ?');
+  const total = Number(db.prepare('SELECT COUNT(*) AS n FROM memory_revisions r JOIN memories m ON m.id = r.memory_id AND m.head_rev = r.rev WHERE r.state = \'active\'').get().n);
+  let vocabulary = null;
+  return concepts.map((concept) => {
+    let current = concept;
+    let found = Number(count.get(conceptMatchExpression([concept])).n);
+    if (found === 0 && !concept.code) {
+      vocabulary ??= indexedWords(db);
+      const terms = similarWords(concept.word, vocabulary).map((term) => ({ term, weight: 0.7 }));
+      if (terms.length > 0) {
+        current = { ...concept, terms: [...concept.terms, ...terms] };
+        found = Number(count.get(conceptMatchExpression([current])).n);
+      }
+    }
+    return { ...current, share: Math.log(1 + (total + 1) / (found + 1)) };
+  });
+}
+
 function tokenSet(str) {
   const folded = foldTurkish(str);
   const words = folded.match(/[a-z0-9]{3,}/g) || [];
@@ -1148,7 +1194,9 @@ function renderHandoffMarkdown(record) {
     `# Session Handoff (${record?.project || 'global'})`,
     '',
     `- **Updated:** ${record?.updatedAt || 'unknown'}`,
+    ...(record?.branch ? [`- **Branch:** ${record.branch}`] : []),
     `- **Goal:** ${record?.goal || record?.summary || ''}`,
+    ...(record?.goal && record?.summary ? ['', '## State', record.summary] : []),
     '',
     '## Completed',
   ];
@@ -3805,7 +3853,14 @@ export function createSlipdexStore(opts = {}) {
     return res;
   }
 
-  function listSlips({ vault = 'engineering', state = 'active', kind, domain, tag, q, limit = 50, cursor = 0, ctx = {} } = {}) {
+  /**
+   * List the entries of one vault. The default order is by ID, which the cursor needs. `order: 'recent'`
+   * returns the last changed entries first and has no cursor.
+   */
+  function listSlips({
+    vault = 'engineering', state = 'active', kind, domain, tag, q, pinned = false, includeExpired = true,
+    order = 'id', limit = 50, cursor = 0, ctx = {},
+  } = {}) {
     const vaultMeta = requireAuthorizedVault(vault, { operation: 'read', ctx });
     const readOnly = isOffTheRecordActive(ctx) || !vaultRwHandles.has(vaultMeta.vaultId);
     const safeLimit = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 50)));
@@ -3828,8 +3883,15 @@ export function createSlipdexStore(opts = {}) {
       vaultMeta,
       { readOnly, explicitVault: true, ctx, throwOnDeny: true },
       (db, effVaultMeta) => {
+        const recentFirst = order === 'recent';
         const clauses = ['m.id > ?'];
-        const params = [safeCursor];
+        const params = [recentFirst ? 0 : safeCursor];
+
+        if (pinned) clauses.push("json_extract(r.body_json, '$.pinned') = 1");
+        if (!includeExpired) {
+          clauses.push("COALESCE(json_extract(r.body_json, '$.expiresAt'), ?) > ?");
+          params.push(Number.MAX_SAFE_INTEGER, Date.now());
+        }
 
         if (state !== 'all') {
           clauses.push('r.state = ?');
@@ -3864,14 +3926,14 @@ export function createSlipdexStore(opts = {}) {
                          JOIN memory_revisions r ON r.memory_id = m.id AND r.rev = m.head_rev
                          JOIN origins o ON o.origin_id = r.origin_id
                          WHERE ${clauses.join(' AND ')}
-                         ORDER BY m.id ASC`;
+                         ORDER BY ${recentFirst ? 'm.updated_at DESC, m.id DESC' : 'm.id ASC'}`;
 
         if (queryTokens.length === 0) {
           const rows = db.prepare(`${baseSql} LIMIT ?`).all(...params, safeLimit + 1);
           let nextCursor = null;
           if (rows.length > safeLimit) {
             rows.pop();
-            nextCursor = Number(rows[rows.length - 1].id);
+            nextCursor = recentFirst ? null : Number(rows[rows.length - 1].id);
           }
           return {
             items: rows.map((row) => formatSlipRow(row, effVaultMeta.name, effVaultMeta.vaultId)),
@@ -3891,7 +3953,7 @@ export function createSlipdexStore(opts = {}) {
         let nextCursor = null;
         if (matched.length > safeLimit) {
           matched.pop();
-          nextCursor = Number(matched[matched.length - 1].id);
+          nextCursor = recentFirst ? null : Number(matched[matched.length - 1].id);
         }
         return {
           items: matched.map((row) => formatSlipRow(row, effVaultMeta.name, effVaultMeta.vaultId)),
@@ -5235,6 +5297,7 @@ export function createSlipdexStore(opts = {}) {
       tags = [],
       files = [],
       includeSuperseded = false,
+      includeExpired = includeSuperseded,
       readOnly = false,
       explicitVault = true,
       ctx = {},
@@ -5250,14 +5313,16 @@ export function createSlipdexStore(opts = {}) {
     const trimmedRawQuery = queryText.trim();
     const searchTerms = [...new Set(searchTokens(foldTurkish(normalizeTechSymbols(trimmedRawQuery))))];
     if (queryText && searchTerms.length === 0) return [];
-    const queryTokens = searchTerms.filter((token) => !STOPWORDS.has(token));
-    const ftsExpr = buildFtsMatchQuery(trimmedRawQuery);
+    const parsedConcepts = queryConcepts(searchTerms, { exactTerms: TECH_ALIASES });
 
     return (
       withAuthorizedVaultRead(
         vaultMeta,
         { readOnly, explicitVault, ctx, throwOnDeny: false },
         (db, effVaultMeta) => {
+          const concepts = parsedConcepts.length > 0 ? weighQueryConcepts(db, parsedConcepts) : [];
+          const totalShare = concepts.reduce((sum, concept) => sum + concept.share, 0);
+          const ftsExpr = conceptMatchExpression(concepts);
           const candidates = [];
           const extraClauses = [];
           const extraParams = [];
@@ -5297,10 +5362,10 @@ export function createSlipdexStore(opts = {}) {
                ORDER BY bm25_score ASC
                LIMIT ?`
             )
-            .all(ftsExpr, ...extraParams, Math.max(perVaultLimit * 2, 60));
+            .all(ftsExpr, ...extraParams, Math.max(perVaultLimit * 4, 200));
 
           for (const row of rows) {
-            candidates.push({ row, bm25: Number(row.bm25_score ?? 0), fromFts: true });
+            candidates.push({ row, bm25: Number(row.bm25_score ?? 0) });
           }
         }
 
@@ -5328,10 +5393,7 @@ export function createSlipdexStore(opts = {}) {
             .all(...states, ...extraParams);
           for (const row of scanRows) {
             if (seen.has(row.id)) continue;
-            const hay = rowSearchHaystack(row);
-            if (searchTerms.every((term) => hay.includes(term))) {
-              candidates.push({ row, bm25: row.state === 'superseded' ? -0.2 : -1.0 });
-            }
+            candidates.push({ row, bm25: row.state === 'superseded' ? -0.2 : -1.0 });
           }
         } else if (!trimmedRawQuery) {
           const stateClause = includeSuperseded ? "r.state IN ('active','superseded')" : "r.state = 'active'";
@@ -5357,31 +5419,31 @@ export function createSlipdexStore(opts = {}) {
 
         const scored = [];
         for (const candidate of candidates) {
-          const { row, fromFts } = candidate;
-          let { bm25 } = candidate;
+          const { row, bm25 } = candidate;
           const slip = formatSlipRow(row, effVaultMeta.name, effVaultMeta.vaultId);
           if (!slipMatchesLeaseFilter(slip, effVaultMeta)) continue;
           if (filterKind && slip.kind !== filterKind) continue;
           if (filterDomain && slip.domain !== filterDomain) continue;
           if (filterTags.length > 0 && !filterTags.every((t) => slip.tags.includes(t))) continue;
+          // An expired trial is history, like a superseded entry.
+          if (!includeExpired && isExpiredSlip(slip, now)) continue;
 
           let tokenCoverage = 0;
-          if (queryTokens.length > 0) {
-            const haystack = rowSearchHaystack(row);
-            const rowTokens = new Set(searchTokens(haystack));
-            const words = [...rowTokens];
-            const matched = queryTokens.filter((token) =>
-              rowTokens.has(token) ||
-              (token.length >= 3 && !TECH_ALIASES.has(token) && words.some((word) => word.startsWith(token))) ||
-              (!fromFts && token.length === 1 && haystack.includes(token))
-            ).length;
-            if (matched === 0) continue;
-            if (fromFts && bm25 > -0.02) {
-              // FTS5 gives ubiquitous terms near-zero weight even for complete exact matches.
-              if (!queryTokens.every((token) => rowTokens.has(token))) continue;
-              bm25 = -1.0;
+          let partial = false;
+          if (concepts.length > 0) {
+            const rowWords = searchTokens(rowSearchHaystack(row));
+            let matched = 0;
+            let matchedCode = false;
+            for (const concept of concepts) {
+              const weight = conceptWeight(concept, rowWords);
+              if (weight === 0) continue;
+              matched += 1;
+              matchedCode ||= concept.code;
+              tokenCoverage += concept.share * weight;
             }
-            tokenCoverage = matched / queryTokens.length;
+            tokenCoverage /= totalShare;
+            partial = matched === 1 && !matchedCode && tokenCoverage < FULL_MATCH_COVERAGE;
+            if (matched === 0 || (partial && tokenCoverage < PARTIAL_MATCH_COVERAGE)) continue;
           }
 
           const bm25Rel = bm25 < 0 ? Math.min(20, -bm25) : 0;
@@ -5401,12 +5463,12 @@ export function createSlipdexStore(opts = {}) {
           }
           const statePenalty = slip.state === 'superseded' ? -0.35 : 0;
           const composite = bm25Rel + recencyBoost + pinBoost + domainBoost + fileBoost + statePenalty;
-          scored.push({ slip, bm25, composite, tokenCoverage });
+          const relevance = tokenCoverage + Math.min(0.12, Math.max(-0.12, composite * 0.01));
+          scored.push({ slip, bm25, composite, tokenCoverage, relevance, partial });
         }
 
         scored.sort((a, b) => {
-          if (b.tokenCoverage !== a.tokenCoverage) return b.tokenCoverage - a.tokenCoverage;
-          if (b.composite !== a.composite) return b.composite - a.composite;
+          if (b.relevance !== a.relevance) return b.relevance - a.relevance;
           return a.slip.id - b.slip.id;
         });
 
@@ -5430,6 +5492,7 @@ export function createSlipdexStore(opts = {}) {
           bm25: Number(entry.bm25.toFixed(4)),
           score: Number(rrf.toFixed(6)),
           vaultRank: entry.vaultRank,
+          match: entry.partial ? 'partial' : 'full',
         });
       }
     }
@@ -5441,9 +5504,17 @@ export function createSlipdexStore(opts = {}) {
     return merged.map((hit, idx) => ({ ...hit, rank: idx + 1 }));
   }
 
+  /** Weak matches are only useful when nothing better was found, and then only the first few. */
+  function withoutWeakMatches(vaultLists) {
+    if (vaultLists.some(({ entries }) => entries.some((entry) => !entry.partial))) {
+      return vaultLists.map((list) => ({ ...list, entries: list.entries.filter((entry) => !entry.partial) }));
+    }
+    return vaultLists.map((list) => ({ ...list, entries: list.entries.slice(0, MAX_PARTIAL_MATCHES) }));
+  }
+
   function recallSlips(
     query,
-    { vault, project, kind, domain, tags, limit = 8, includeSuperseded = false, noTouch = false, ctx = {} } = {}
+    { vault, project, kind, domain, tags, limit = 8, includeSuperseded = false, includeExpired, noTouch = false, ctx = {} } = {}
   ) {
     const otr = isOffTheRecordActive(ctx);
     const actor = ctx.actor || 'agent';
@@ -5471,6 +5542,7 @@ export function createSlipdexStore(opts = {}) {
         domain,
         tags,
         includeSuperseded,
+        includeExpired,
         readOnly,
         explicitVault: explicitV,
         ctx: { actor, sessionId: ctx.sessionId },
@@ -5480,7 +5552,8 @@ export function createSlipdexStore(opts = {}) {
       vaultLists.push({ vault: v, entries });
     }
 
-    const hits = mergeWithRrf(vaultLists, { boundProjectVault }).slice(0, safeLimit);
+    const merged = mergeWithRrf(withoutWeakMatches(vaultLists), { boundProjectVault });
+    const hits = merged.slice(0, merged[0]?.match === 'partial' ? Math.min(safeLimit, MAX_PARTIAL_MATCHES) : safeLimit);
 
     if (!noTouch && !otr && hits.length > 0) {
       const byVault = new Map();
@@ -5559,6 +5632,9 @@ export function createSlipdexStore(opts = {}) {
         now,
       });
 
+      if (ranked.some((entry) => !entry.partial)) ranked.splice(0, ranked.length, ...ranked.filter((entry) => !entry.partial));
+      else ranked.splice(MAX_PARTIAL_MATCHES);
+
       const seenIds = new Set(ranked.map((r) => r.slip.id));
       const pinnedExtras =
         withAuthorizedVaultRead(
@@ -5581,7 +5657,7 @@ export function createSlipdexStore(opts = {}) {
               .all();
             return rows
               .map((row) => formatSlipRow(row, effV.name, effV.vaultId))
-              .filter((s) => slipMatchesLeaseFilter(s, effV));
+              .filter((s) => slipMatchesLeaseFilter(s, effV) && !isExpiredSlip(s, now));
           }
         ) || [];
 
@@ -6221,6 +6297,7 @@ export function createSlipdexStore(opts = {}) {
   }
 
   function runAudit({ target, vault, workspaceRoot, strict = false, ctx = {} } = {}) {
+    if (target) return auditMemoryFiles(target, { strict });
     const otr = isOffTheRecordActive(ctx);
     const actor = ctx.actor || 'agent';
     const findings = [];
@@ -7141,6 +7218,8 @@ export function createSlipdexStore(opts = {}) {
 
   function handoffSave(input = {}, ctx = {}) {
     assertWritable(ctx);
+    const summary = String(input.summary ?? '').trim();
+    const branch = String(input.branch ?? '').trim();
     const goal = String(input.goal ?? '').trim();
     if (!goal) {
       throw new SlipdexError('INVALID_INPUT', 'handoffSave requires a non-empty goal', { status: 422, exitCode: 2 });
@@ -7150,7 +7229,7 @@ export function createSlipdexStore(opts = {}) {
     const blockers = parseListInput(input.blockers, /[;\n]+/);
     const files = normalizeFiles(input.files);
 
-    enforceSecretGuard([goal, ...done, ...next, ...blockers].join('\n'), { allowSecret: Boolean(input.allowSecret) });
+    enforceSecretGuard([goal, summary, branch, ...done, ...next, ...blockers].join('\n'), { allowSecret: Boolean(input.allowSecret) });
 
     const { slug, absPath } = resolveHandoffPath(input.project);
     const allowedOutRoots = [process.cwd(), paths.dataRoot]; // Includes the configured handoffsDir.
@@ -7163,6 +7242,8 @@ export function createSlipdexStore(opts = {}) {
       project: slug,
       updatedAt: new Date().toISOString(),
       goal,
+      ...(summary ? { summary } : {}),
+      ...(branch ? { branch } : {}),
       done,
       next,
       files,

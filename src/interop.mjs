@@ -354,8 +354,10 @@ function makeCandidate(raw, file) {
   if (typeof text !== 'string' || !text.trim()) return null;
   const kind = value.kind ?? claudeKinds[value.type];
   const immutable = [true, 1, 'true'].includes(value.immutable);
+  // Rows from the older `brain` tool name a project and a successor instead of a vault and a state.
+  const supersededBy = value.supersededBy ?? value.superseded_by ?? null;
   return {
-    id: value.id,
+    id: value.id, supersededBy, legacyRow: !Object.hasOwn(value, 'vault'),
     exportKey:
       typeof value.exportKey === 'string' && value.exportKey.trim()
         ? value.exportKey.trim()
@@ -369,7 +371,7 @@ function makeCandidate(raw, file) {
     acceptedAncestry: Array.isArray(value.acceptedAncestry) ? value.acceptedAncestry : [],
     sourceVault: typeof value.vault === 'string' ? value.vault : null,
     file, title: value.title ?? value.name, text: text.trim(),
-    state: ['active', 'superseded', 'archived'].includes(value.state) ? value.state : 'active',
+    state: ['active', 'superseded', 'archived'].includes(value.state) ? value.state : supersededBy == null ? 'active' : 'superseded',
     kind: VALID_KINDS.includes(kind) ? kind : (kind === 'prefer' ? 'preference' : 'fact'),
     domain: typeof value.domain === 'string' ? value.domain.trim().toLowerCase() || 'general' : 'general',
     project: value.project ?? value.projectName, fix: value.fix, rationale: value.rationale, alternatives: value.alternatives,
@@ -690,6 +692,13 @@ function computeCandidateImportKey(item, vault, history, recordIndex = 0) {
   );
 }
 
+/** Keep an older `brain` row with its repository when the caller did not choose a vault. */
+function vaultForItem(item, vault) {
+  if (vault !== 'engineering' || item.sourceVault || typeof item.project !== 'string' || !item.project.trim()) return vault;
+  const slug = slugifyProject(item.project);
+  return slug === 'global' ? vault : `project:${slug}`;
+}
+
 function rememberCandidate(store, item, vault, allowSecret, ctx, recordIndex = 0) {
   const history = extractCandidateHistory(item);
   if (isNativeRestoreCandidate(item, history) && typeof store.restoreNativeSlip === 'function') {
@@ -767,18 +776,19 @@ export function importExternal({
         } else warnings.push('Skipped a profile field because no profile store is available.');
         continue;
       }
-      const routing = routePreview(item, vault);
+      const itemVault = item.legacyRow && format === 'native-jsonl' ? vaultForItem(item, vault) : vault;
+      const routing = routePreview(item, itemVault);
       const entry = { title: previewText(item.title), text: previewText(item.text), vault: routing.vault };
       const history = extractCandidateHistory(item);
       const isNative = isNativeRestoreCandidate(item, history) && typeof store.restoreNativeSlip === 'function';
       const hash = computeSlipHash(item);
 
       if (dryRun === true && isNative && !routing.profile) {
-        const importKey = computeCandidateImportKey(item, vault, history, index);
+        const importKey = computeCandidateImportKey(item, itemVault, history, index);
         const previewRes =
           typeof store.previewNativeRestore === 'function'
             ? store.previewNativeRestore(
-                itemInput(item, vault, allowSecret === true, {
+                itemInput(item, itemVault, allowSecret === true, {
                   revisions: history,
                   origin: item.origins[0] ?? null,
                   createdAt: item.createdAt,
@@ -902,7 +912,7 @@ export function importExternal({
       }
       const result = dryRun === true
         ? { action: routing.profile ? 'profile-candidate' : 'inserted', vault: routing.vault, slip: { id: `preview-${index}`, state: item.state || 'active' } }
-        : rememberCandidate(store, item, vault, allowSecret === true, ingestion, index);
+        : rememberCandidate(store, item, itemVault, allowSecret === true, ingestion, index);
       const routedVault = result.vault ?? routing.vault;
       if (result.action === 'profile-candidate') {
         report.profileCandidates++;
@@ -922,6 +932,10 @@ export function importExternal({
         resolved.set(item, { vault: routedVault, id: result.slip.id });
       }
       report.preview.push({ ...entry, vault: routedVault, action: result.action });
+    }
+    for (const item of items) {
+      const successor = item.legacyRow && item.supersededBy != null ? items.find((other) => other.legacyRow && other.id === item.supersededBy) : null;
+      if (successor) edges.push({ from: successor, to: item, kind: 'supersedes' });
     }
     const importedEdges = new Set();
     for (const edge of resolveEdges(items, edges, root)) {

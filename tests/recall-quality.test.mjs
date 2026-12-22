@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { importExternal } from '../src/interop.mjs';
+import { createLeaseManager } from '../src/leases.mjs';
+import { syncMemoryPacks } from '../src/packs.mjs';
+import { buildMemoryRadar } from '../src/radar.mjs';
+import { createSlipdexStore } from '../src/store.mjs';
+import { blindCases } from './fixtures/recall-blind-cases.mjs';
+import { cases, measureRecall, seedRecallFixture } from './fixtures/recall-cases.mjs';
+
+const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin');
+const human = { actor: 'human', sessionId: 'recall-quality', harness: 'cli' };
+const agent = { actor: 'agent', sessionId: 'recall-quality', harness: 'cli' };
+const DAY = 86_400_000;
+
+function tempFolder(t, beforeRemoval = () => {}) {
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'slipdex-recall-')));
+  t.after(() => {
+    beforeRemoval();
+    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+  return folder;
+}
+
+function openStore(t) {
+  let store;
+  const folder = tempFolder(t, () => store?.close());
+  const dataDir = path.join(folder, 'data');
+  store = createSlipdexStore({ dataDir, env: {}, leaseManager: createLeaseManager({ dataDir, env: {} }) });
+  return { folder, store };
+}
+
+function cli(folder, script, args) {
+  return spawnSync(process.execPath, ['--no-warnings', path.join(BIN, script), ...args, '--data-dir', path.join(folder, 'data')], {
+    cwd: folder,
+    encoding: 'utf8',
+    env: { ...process.env, HOME: folder, USERPROFILE: folder, SLIPDEX_HOME: path.join(folder, 'data'), SLIPDEX_QUIET_SHIM: '1' },
+  });
+}
+
+test('recall finds the right entry for loosely worded English and Turkish questions', (t) => {
+  const { store } = openStore(t);
+  const ids = seedRecallFixture(store);
+  const authored = measureRecall(store, ids, cases);
+  const blind = measureRecall(store, ids, blindCases);
+  // The base version of 0.5.0 answered 28 of 48 and 26 of 48 at the first place, and returned 15 stale entries.
+  assert.ok(authored.top1 >= 46, `authored questions: ${authored.top1}/48 first\n${JSON.stringify(authored.misses, null, 1)}`);
+  assert.ok(blind.top1 >= 40, `blind questions: ${blind.top1}/48 first`);
+  assert.ok(blind.top3 >= 43, `blind questions: ${blind.top3}/48 in the first three`);
+  assert.ok(blind.turkishTop3 >= 21, `blind Turkish questions: ${blind.turkishTop3}/24 in the first three`);
+  assert.equal(authored.leaks + blind.leaks, 0, 'replaced, archived and expired entries must stay out');
+  assert.equal(blind.unclaimed, blind.unanswerable, 'a coincidental word must be marked as a partial match');
+});
+
+test('recall marks one shared word as partial and hides it next to a real match', (t) => {
+  const { store } = openStore(t);
+  store.rememberSlip({ kind: 'fact', domain: 'security', text: 'Passwords are hashed with Argon2id.' }, human);
+  for (const topic of ['invoices', 'colors', 'releases', 'fonts', 'images', 'tests', 'logs', 'forms']) {
+    store.rememberSlip({ kind: 'fact', domain: topic, text: `Made-up entry about ${topic} for a larger memory.` }, human);
+  }
+  const weak = store.recallSlips('office wifi network password', { noTouch: true });
+  assert.deepEqual(weak.hits.map((hit) => [hit.id, hit.match]), [[1, 'partial']]);
+  const strong = store.recallSlips('argon2id password', { noTouch: true });
+  assert.equal(strong.hits[0].match, 'full');
+  assert.ok(strong.hits.every((hit) => hit.match === 'full'));
+});
+
+test('an expired trial leaves recall, context packs, compiled packs and the start-up summary', (t) => {
+  const { store } = openStore(t);
+  store.rememberSlip({ kind: 'preference', domain: 'tooling', pinned: true, tentative: true, text: 'Trial: format code with tabs instead of spaces.', expiresAt: Date.now() - DAY }, human);
+  store.rememberSlip({ kind: 'preference', domain: 'tooling', pinned: true, tentative: true, text: 'Trial: format commit titles in lower case.', expiresAt: Date.now() + 9 * DAY }, human);
+  assert.deepEqual(store.recallSlips('format code trial', { noTouch: true }).hits.map((hit) => hit.id), [2]);
+  assert.deepEqual(store.recallSlips('format code trial', { noTouch: true, includeSuperseded: true }).hits.map((hit) => hit.id).sort(), [1, 2]);
+  assert.doesNotMatch(store.buildContextPack('format code').markdown, /tabs instead/);
+  syncMemoryPacks({ store, ctx: agent });
+  const pack = fs.readFileSync(path.join(store.paths.packsDir, 'tooling.md'), 'utf8');
+  assert.doesNotMatch(pack, /tabs instead/);
+  assert.match(pack, new RegExp(`until ${new Date(Date.now() + 9 * DAY).toISOString().slice(0, 10)}`));
+  const radar = buildMemoryRadar({ store, cwd: store.paths.dataRoot, ctx: agent });
+  assert.doesNotMatch(radar.markdown, /tabs instead/);
+  assert.match(radar.markdown, /lower case/);
+});
+
+test('the start-up summary shows a newly pinned rule, the project pack and the next step in a large memory', (t) => {
+  const { store, folder } = openStore(t);
+  for (let i = 0; i < 40; i += 1) {
+    store.rememberSlip({ kind: 'preference', domain: `area-${i % 14}`, text: `Made-up preference ${i} about subject number ${i * 7}.` }, human);
+  }
+  store.rememberSlip({ kind: 'preference', domain: 'workflow', pinned: true, text: 'Explain changes in plain language first.' }, human);
+  store.rememberSlip({ vault: 'project:shop', kind: 'gotcha', domain: 'build', pinned: true, text: 'The build fails when the locale folder is empty.', fix: 'Run npm run locales.' }, human);
+  store.handoffSave({ project: 'shop', goal: 'Finish the refund flow', next: ['Add the partial refund test'] }, human);
+  const { markdown, estimatedTokens } = buildMemoryRadar({ store, cwd: folder, project: 'shop', ctx: agent });
+  assert.match(markdown, /Pinned preferences: \[workflow\] Explain changes in plain language first\./);
+  assert.match(markdown, /Pinned for shop: \[gotcha\] The build fails when the locale folder is empty\./);
+  assert.match(markdown, /Next: Add the partial refund test/);
+  assert.match(markdown.split('Memory packs')[1].split('\n')[1], /^- project--shop\.md: 1 slip/);
+  assert.ok(estimatedTokens <= 480, `summary needs ${estimatedTokens} tokens`);
+});
+
+test('recall prints the fix, the reason and the date of an entry', (t) => {
+  const folder = tempFolder(t);
+  assert.equal(cli(folder, 'slipdex.mjs', ['gotcha', 'Foreign keys have no index in Postgres', '--fix', 'Add an index', '--rationale', 'Deletes scan the table']).status, 0);
+  const { stdout } = cli(folder, 'slipdex.mjs', ['recall', 'postgres foreign key', '--no-touch']);
+  assert.match(stdout, /\[engineering#1 · gotcha · general · \d{4}-\d\d-\d\d\]/);
+  assert.match(stdout, /Fix: Add an index/);
+  assert.match(stdout, /Why: Deletes scan the table/);
+});
+
+test('handoff keeps the state, the branch and the blockers, and splits steps on semicolons only', (t) => {
+  const folder = tempFolder(t);
+  const saved = cli(folder, 'slipdex.mjs', ['handoff', 'save', '--project', 'shop', '--goal', 'Ship refunds', '--summary', 'API is done, UI is not', '--branch', 'feat/refunds',
+    '--done', 'Added schema, table and index;Wrote tests', '--next', 'Build the form', '--blockers', 'Waiting for the bank key', '--json']);
+  assert.equal(saved.status, 0, saved.stderr);
+  const { handoff } = JSON.parse(saved.stdout);
+  assert.deepEqual(handoff.done, ['Added schema, table and index', 'Wrote tests']);
+  const shown = cli(folder, 'slipdex.mjs', ['handoff', 'show', '--project', 'shop']).stdout;
+  assert.match(shown, /^# Session Handoff \(shop\)/);
+  for (const part of ['API is done, UI is not', 'feat/refunds', 'Waiting for the bank key']) assert.ok(shown.includes(part), part);
+});
+
+test('audit checks the file that was named instead of the vault', (t) => {
+  const folder = tempFolder(t);
+  fs.writeFileSync(path.join(folder, 'AGENTS.md'), [
+    '# Rules', '- todo', '- Use tabs in Makefiles because make requires them.', '- Use tabs in Makefiles because make requires them!',
+    '- See [the guide](./missing.md) for the rest of the rules.', '```', '- todo', '```', `- The key is sk-${'proj'}-${'a1B2'.repeat(8)}`,
+  ].join('\n'));
+  const result = cli(folder, 'slipdex.mjs', ['audit', './AGENTS.md', '--json']);
+  const report = JSON.parse(result.stdout);
+  assert.equal(result.status, 1);
+  assert.deepEqual(report.findings.map((item) => [item.ruleId, Number(item.source.split(':').at(-1))]),
+    [['BRAIN-002', 2], ['BRAIN-005', 4], ['BRAIN-006', 5], ['BRAIN-001', 9]]);
+  assert.doesNotMatch(result.stdout, /a1B2a1B2/, 'the report must not repeat the secret');
+  assert.equal(cli(folder, 'slipdex.mjs', ['audit', './nothing.md']).status, 2);
+});
+
+test('the brain shim accepts every write flag of the older tool and exports to standard output', (t) => {
+  const folder = tempFolder(t);
+  const pinned = cli(folder, 'brain-shim.mjs', ['prefer', 'Prefer short summaries with bullets', '--pin', '--mutable', '--files', 'a.md,b.md', '--json']);
+  assert.equal(pinned.status, 0, pinned.stderr);
+  const { slip } = JSON.parse(pinned.stdout);
+  assert.equal(slip.pinned, true);
+  assert.deepEqual(slip.files, ['a.md', 'b.md']);
+  assert.equal(cli(folder, 'brain-shim.mjs', ['supersede', '1', 'Prefer plain sentences', '--mutable']).status, 0);
+  assert.equal(cli(folder, 'brain-shim.mjs', ['handoff', 'save', 'Ship it', '--blockers', 'none left', '--project', 'demo']).status, 0);
+  const exported = cli(folder, 'brain-shim.mjs', ['export']);
+  assert.equal(exported.status, 0, exported.stderr);
+  const rows = exported.stdout.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(rows.filter((row) => row.type === 'slip').length, 2);
+});
+
+test('rows from the older tool keep their repository and stay replaced after an import', (t) => {
+  const { folder, store } = openStore(t);
+  const file = path.join(folder, 'legacy.jsonl');
+  const row = (id, extra) => JSON.stringify({ id, kind: 'fact', domain: 'backend', project: 'global', immutable: false, supersededBy: null, ...extra });
+  fs.writeFileSync(file, [
+    row(1, { text: 'The checkout service times out after five seconds.', project: 'shop' }),
+    row(2, { text: 'Sessions are stored in Memcached.', supersededBy: 3 }),
+    row(3, { text: 'Sessions are stored in Redis.' }),
+  ].join('\n'));
+  importExternal({ store, sourcePath: file, format: 'native-jsonl', ctx: { ...human, actor: 'import' } });
+  assert.deepEqual(store.listSlips({ vault: 'project:shop', ctx: human }).items.map((slip) => slip.text), ['The checkout service times out after five seconds.']);
+  assert.deepEqual(store.recallSlips('where are sessions stored', { noTouch: true }).hits.map((hit) => hit.text), ['Sessions are stored in Redis.']);
+});

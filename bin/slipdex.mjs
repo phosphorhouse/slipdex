@@ -201,7 +201,7 @@ const COMMAND_ALLOWED_FLAGS = {
   audit: ['vault', 'workspace-root', 'strict', 'fix', 'prompt', 'dry-run'],
   'audit-stale': ['vault', 'project', 'domain'],
   clean: ['scope', 'vault', 'confirm-reset', 'no-backup', 'dry-run'],
-  handoff: ['project', 'goal', 'summary', 'done', 'next', 'files', 'file', 'branch', 'out', 'stdin', 'input-json'],
+  handoff: ['project', 'goal', 'summary', 'done', 'next', 'blockers', 'files', 'file', 'branch', 'out', 'stdin', 'input-json'],
   stats: ['vault'],
   doctor: [],
   'migrate-v1': ['source', 'handoffs-dir', 'dry-run', 'merge'],
@@ -499,7 +499,7 @@ function printHelp(VERSION) {
     '  import <path> --from <obsidian|opencode|antigravity|claude-memory|codex|cursor|mcp-memory|native-jsonl>',
     '  export [path] --format <adapter> | export-md <dir> | export-static <outDir>',
     '  ui | studio [--port 4377] [--singleton] [--idle-timeout 30m|0] [--demo] [--no-open] [--stdio-control]',
-    '  audit [--strict|--fix|--prompt] | audit-stale | interop discover',
+    '  audit [file|folder] [--strict|--fix|--prompt] | audit-stale | interop discover',
     '  compact [--vault <v>] [--domain <d>] [--min-cluster <n>] [--max-age-days <n>] [--dry-run] [--json]',
     '  sync-board --team <slug> [--board <path>] [--project <slug>] [--dry-run] [--json]',
     '                            Imports broadcasts from the team board under POOLMUX_HOME (defaults to your home directory).',
@@ -519,6 +519,11 @@ function reportIdentitySyncWarnings(result) {
   for (const warning of warnings) process.stderr.write(`[slipdex] warning: ${warning}
 `);
   return warnings.length > 0 ? 1 : 0;
+}
+
+/** `--files a.ts,b.ts` names two files. Use `--file` for a name that contains a comma. */
+function splitFileLists(lists) {
+  return (lists || []).flatMap((list) => String(list).split(','));
 }
 
 function writeOut(data, asJson, humanFormatter) {
@@ -1075,7 +1080,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
     ]);
     const combinedFiles = normalizeFiles([
       ...(payload.files ? [payload.files].flat() : []),
-      ...(flags.files || []),
+      ...splitFileLists(flags.files),
       ...(flags.file || []),
     ]);
     const text = flags.text !== undefined
@@ -1358,7 +1363,13 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
       writeOut(res, asJson, (r) => {
         if (!r.hits || r.hits.length === 0) return 'No matching slips.';
         return r.hits
-          .map((h) => `[${h.vault || 'engineering'}#${h.id} · ${h.kind} · ${h.domain}] ${h.title}\n  ${h.text}`)
+          .map((h) => [
+            `[${h.vault || 'engineering'}#${h.id} · ${h.kind} · ${h.domain} · ${new Date(h.updatedAt).toISOString().slice(0, 10)}` +
+              `${h.humanVerified ? ' · verified' : ''}${h.state === 'superseded' ? ' · superseded' : ''}${h.match === 'partial' ? ' · partial match' : ''}] ${h.title}`,
+            `  ${h.text}`,
+            h.fix && `  Fix: ${h.fix}`,
+            h.rationale && `  Why: ${h.rationale}`,
+          ].filter(Boolean).join('\n'))
           .join('\n\n');
       });
       return 0;
@@ -1375,7 +1386,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
         project: flags.project ? String(flags.project) : undefined,
         vault: flags.vault ? normalizeVaultName(String(flags.vault)) : undefined,
         domain: flags.domain ? String(flags.domain) : undefined,
-        files: normalizeFiles([...(flags.files || []), ...(flags.file || [])]),
+        files: normalizeFiles([...(flags.files || []).flatMap((list) => String(list).split(',')), ...(flags.file || [])]),
         budget: flags.budget !== undefined ? Number(flags.budget) : 1200,
         includeSuperseded: Boolean(flags['include-superseded']),
         dedupeRulesFiles,
@@ -2036,11 +2047,27 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
       }
       const { exportExternal } = await import('../src/interop.mjs');
       const targetPath = cmdArgs[0] || (flags.out ? String(flags.out) : '');
+      const format = command === 'export-md' ? 'obsidian' : String(flags.format || 'native-jsonl');
+      if (!targetPath && format === 'native-jsonl' && !flags['dry-run']) {
+        // Without a target the records go to standard output, so that they can be piped.
+        const pipeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slipdex-export-'));
+        try {
+          const file = path.join(pipeDir, 'export.jsonl');
+          exportExternal({
+            store, profileStore, targetPath: file, format, vault: normalizeVaultName(flags.vault || 'engineering'),
+            project: flags.project ? String(flags.project) : undefined,
+            includeSharedProfile: Boolean(flags['include-shared-profile']), ctx,
+          });
+          process.stdout.write(fs.readFileSync(file, 'utf8'));
+        } finally {
+          fs.rmSync(pipeDir, { recursive: true, force: true });
+        }
+        return 0;
+      }
       if (!targetPath) {
         process.stderr.write(`[slipdex] ${command} requires <targetPath>\n`);
         return 2;
       }
-      const format = command === 'export-md' ? 'obsidian' : String(flags.format || 'native-jsonl');
       const report = exportExternal({
         store,
         profileStore,
@@ -2121,10 +2148,11 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
         strict,
         ctx,
       });
-      writeOut(report, asJson);
-      const hasErrors = (report.errors && report.errors.length > 0) || report.ok === false;
-      const hasStrictWarnings = strict && report.warnings && report.warnings.length > 0;
-      return hasErrors || hasStrictWarnings ? 1 : 0;
+      writeOut(report, asJson, (r) => [
+        ...r.findings.map((f) => `[${f.severity}] ${f.ruleId} ${f.source}: ${f.message}\n  > ${f.snippet}\n  ${f.fix}`),
+        `${r.errors} error(s), ${r.warnings} warning(s) in ${r.filesAudited ? `${r.filesAudited.length} file(s)` : `${r.totalSlipsAudited} slip(s)`}. Score ${r.score}/100.`,
+      ].join('\n'));
+      return report.ok ? 0 : 1;
     }
 
     if (command === 'clean') {
@@ -2164,17 +2192,18 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
         if (flags['input-json']) extra = parseJsonStrict(flags['input-json'], '--input-json');
         else if (flags.stdin) extra = parseJsonStrict(await readStdinUtf8(), 'stdin');
         const splitItems = (arr) => (arr || [])
-          .flatMap((v) => String(v).split(/[;,]+/))
+          .flatMap((v) => String(v).split(/[;\n]+/))
           .map((s) => s.trim())
           .filter(Boolean);
         const saved = store.handoffSave({
           ...extra,
           project: flags.project ? String(flags.project) : (extra.project || defaultProj),
-          goal: flags.goal ? String(flags.goal) : (extra.goal || ''),
+          goal: flags.goal ? String(flags.goal) : (extra.goal || cmdArgs.slice(1).join(' ').trim()),
           summary: flags.summary ? String(flags.summary) : (extra.summary || ''),
           done: flags.done ? splitItems(flags.done) : (extra.done || []),
           next: flags.next ? splitItems(flags.next) : (extra.next || []),
-          files: normalizeFiles([...(flags.files || []), ...(flags.file || []), ...(extra.files || [])]),
+          blockers: flags.blockers ? splitItems([flags.blockers].flat()) : (extra.blockers || []),
+          files: normalizeFiles([...(flags.files || []).flatMap((list) => String(list).split(',')), ...(flags.file || []), ...(extra.files || [])]),
           branch: flags.branch ? String(flags.branch) : extra.branch,
           out: flags.out ? String(flags.out) : extra.out,
         }, ctx);
@@ -2183,7 +2212,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
       }
       if (sub === 'show') {
         const proj = String(flags.project || cmdArgs[1] || defaultProj);
-        writeOut(store.handoffShow(proj, ctx), asJson);
+        writeOut(store.handoffShow(proj, ctx), asJson, (r) => r.markdown || `No handoff saved for "${r.project}".`);
         return 0;
       }
       if (sub === 'clear') {

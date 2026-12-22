@@ -374,7 +374,9 @@ function findRecentOpenPulse({ store, taxonomy, handoff, projectSlug, nowMs, ctx
         const listed = store.listSlips({
           vault: vaultName,
           state: 'active',
-          limit: 200,
+          includeExpired: false,
+          order: 'recent',
+          limit: 1,
           ctx: effectiveCtx,
         });
         return listed.items || [];
@@ -473,6 +475,10 @@ export function buildMemoryRadar({
         topTags: [],
       };
 
+  const projectVault = projectSlug && taxonomy.vaults.some((v) => v.name === `project:${projectSlug}`)
+    ? `project:${projectSlug}`
+    : null;
+
   // Collect up to `maxPrefs` pinned preferences (read-only, zero disk creation when empty)
   let pinnedPreferences = [];
   if (hasCatalog && taxonomy.totalActive > 0 && maxPrefs > 0) {
@@ -481,12 +487,13 @@ export function buildMemoryRadar({
         vault: 'engineering',
         state: 'active',
         kind: 'preference',
-        limit: 25,
+        pinned: true,
+        includeExpired: false,
+        order: 'recent',
+        limit: maxPrefs,
         ctx,
       });
       pinnedPreferences = (listed.items || [])
-        .filter((s) => s.pinned)
-        .slice(0, maxPrefs)
         .map((s) => ({
           id: s.id,
           domain: s.domain,
@@ -495,6 +502,19 @@ export function buildMemoryRadar({
     } catch {
       // intentional: engineering vault may be gated by user policy
       pinnedPreferences = [];
+    }
+  }
+
+  // What this repository pinned, of any kind: a pinned gotcha matters as much here as a preference.
+  let pinnedForProject = [];
+  if (projectVault) {
+    try {
+      pinnedForProject = store
+        .listSlips({ vault: projectVault, state: 'active', pinned: true, includeExpired: false, order: 'recent', limit: 3, ctx })
+        .items.map((s) => ({ id: s.id, kind: s.kind, text: truncateClean(s.text, 80) }));
+    } catch {
+      // intentional: the project vault may be gated by user policy
+      pinnedForProject = [];
     }
   }
 
@@ -530,6 +550,7 @@ export function buildMemoryRadar({
     store,
     maxPacks,
     maxTitlesPerPack: compact ? 1 : 3,
+    firstVault: projectVault,
     ctx,
   });
 
@@ -635,7 +656,8 @@ export function buildMemoryRadar({
   if (sharedProfile) {
     headerLines.push(`Shared identity: ${JSON.stringify(sharedProfile)}`);
   }
-  if (recentPulse) {
+  // The handoff has its own line below.
+  if (recentPulse && !(handoff && recentPulse.title === truncateClean(handoff.goal, 72))) {
     headerLines.push(recentPulse.line);
   }
   if (pinnedPreferences.length > 0) {
@@ -644,8 +666,12 @@ export function buildMemoryRadar({
   if (projectSlug) {
     const projVault = taxonomy.vaults.find((v) => v.name === `project:${projectSlug}`);
     const countLabel = projVault ? `${projVault.activeCount} slips` : 'new repo';
-    const handoffPart = handoff?.goal ? ` | Last handoff: "${handoff.goal}"` : '';
+    const nextStep = handoff?.next?.[0] ? ` | Next: ${truncateClean(handoff.next[0], 72)}` : '';
+    const handoffPart = handoff?.goal ? ` | Last handoff: "${handoff.goal}"${nextStep}` : '';
     headerLines.push(`Active project: ${projectSlug} (${countLabel})${handoffPart}`);
+    if (pinnedForProject.length > 0) {
+      headerLines.push(`Pinned for ${projectSlug}: ${pinnedForProject.map((p) => `[${p.kind}] ${p.text}`).join(' | ')}`);
+    }
   }
 
   const domainSummary = taxonomy.domains.length > 0
@@ -665,11 +691,11 @@ export function buildMemoryRadar({
   );
 
   const packLines = [];
+  const packsDirLabel = String(store?.paths?.packsDir || '').replace(/\\/g, '/');
   if (packs.length === 0) {
-    const packsDirLabel = String(store?.paths?.packsDir || '').replace(/\\/g, '/');
     packLines.push(`Memory packs (read via read_file when relevant): none yet (${packsDirLabel})`);
   } else {
-    packLines.push('Memory packs (read via read_file when relevant):');
+    packLines.push(`Memory packs (read via read_file when relevant) in ${packsDirLabel}/:`);
     const baseTokens = estimateTokens([...headerLines, ...packLines, ...footerLines].join('\n'));
     let tokenBudgetLeft = Math.max(24, MAX_RADAR_TOKENS - baseTokens - 6);
     let includedPacks = 0;
@@ -679,7 +705,7 @@ export function buildMemoryRadar({
         .slice(0, 2)
         .map((t) => truncateClean(t, 38))
         .join('; ');
-      const line = `- ${p.label} (${p.filePath}): ${p.count} slip(s)${previewTitles ? ` - ${previewTitles}` : ''}`;
+      const line = `- ${path.posix.basename(p.filePath)}: ${p.count} slip(s)${previewTitles ? ` - ${previewTitles}` : ''}`;
       const lineCost = estimateTokens(line) + 1;
       if (includedPacks > 0 && lineCost > tokenBudgetLeft) {
         break;
@@ -709,6 +735,7 @@ export function buildMemoryRadar({
       ? { elapsed: recentPulse.elapsed, scope: recentPulse.scope, title: recentPulse.title, timestamp: recentPulse.timestamp }
       : null,
     pinnedPreferences,
+    pinnedForProject,
     handoff,
     packs,
     taxonomy,

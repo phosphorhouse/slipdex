@@ -49,6 +49,14 @@ export function translateLegacyBrainArgs(rawArgs) {
       out.push('--human-verified', '--human');
       continue;
     }
+    if (arg === '--pin') {
+      out.push('--pinned');
+      continue;
+    }
+    if (arg === '--mutable') {
+      // Entries that an agent saves are editable already.
+      continue;
+    }
     if (arg === '--force-human') {
       out.push('--human');
       continue;
