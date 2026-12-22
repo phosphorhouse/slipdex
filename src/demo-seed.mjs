@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { VALID_PROFILE_FIELDS } from './contracts.mjs';
+import { SlipdexError, VALID_PROFILE_FIELDS } from './contracts.mjs';
+import { canonicalPath } from './interop.mjs';
 import { createSlipdexStore } from './store.mjs';
 import { createProfileStore } from './profile.mjs';
 import { createSealedStore } from './sealed.mjs';
@@ -195,7 +196,15 @@ export function seedDemoWorkspace(targetDataDir) {
   const dataDir = path.resolve(targetDataDir);
   const sessionsDir = path.join(dataDir, 'demo-sessions');
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  fs.mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
+  /** Creates a folder for sample files, but does not follow a link out of the demo. */
+  const sampleFolder = (folder) => {
+    const expected = path.join(fs.realpathSync(dataDir), path.relative(dataDir, folder));
+    if (canonicalPath(folder) !== expected) {
+      throw new SlipdexError('DEMO_PATH_CONFINED', `The demo folder "${path.basename(folder)}" is a link. Remove it and start the demo again.`, { status: 403, exitCode: 2 });
+    }
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  };
+  sampleFolder(sessionsDir);
 
   for (const session of DEMO_SESSIONS) {
     const lines = session.turns.map((turn) => JSON.stringify({
@@ -218,7 +227,7 @@ export function seedDemoWorkspace(targetDataDir) {
 
   for (const [file, content] of Object.entries(DEMO_HOME_FILES)) {
     const target = path.join(dataDir, 'demo-home', file);
-    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    sampleFolder(path.dirname(target));
     fs.writeFileSync(target, content, { encoding: 'utf8', mode: 0o600 });
   }
 

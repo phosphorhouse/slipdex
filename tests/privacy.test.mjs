@@ -162,6 +162,19 @@ test('the command line and the tool server work out the project of the agent fro
   assert.doesNotMatch(status, /blog/);
 });
 
+test('the Studio demo does not follow a sample folder that is a link', (t) => {
+  const { folder } = openStore(t);
+  const outside = path.join(folder, 'outside');
+  for (const name of ['demo-home', 'demo-sessions']) {
+    const dataDir = path.join(folder, 'with-' + name);
+    fs.mkdirSync(dataDir);
+    fs.mkdirSync(outside, { recursive: true });
+    fs.symlinkSync(outside, path.join(dataDir, name), 'junction');
+    assert.throws(() => seedDemoWorkspace(dataDir), { code: 'DEMO_PATH_CONFINED' }, name);
+    assert.deepEqual(fs.readdirSync(outside), []);
+  }
+});
+
 test('the Studio demo reads and writes only its own sample folder', async (t) => {
   const { folder, dataDir, store, leaseManager } = openStore(t);
   seedDemoWorkspace(dataDir);

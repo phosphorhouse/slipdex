@@ -468,10 +468,11 @@ function sanitizeStaticDoctor(doc) {
  * files and reads and writes nothing outside of it, however the path is written.
  */
 function resolveFormPath(value, demoRoot) {
-  const home = demoRoot ? path.join(demoRoot, 'demo-home') : os.homedir();
+  // If the sample folder itself is a link, its target is not trusted either.
+  const home = demoRoot ? path.join(canonicalPath(demoRoot), 'demo-home') : os.homedir();
   const target = path.resolve(demoRoot ? home : '.', value.trim().replace(/^~(?=$|[\\/])/, () => home));
   if (demoRoot) {
-    const relative = path.relative(canonicalPath(home), canonicalPath(target));
+    const relative = path.relative(home, canonicalPath(target));
     if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       throw new SlipdexError('DEMO_PATH_CONFINED', 'The demo only uses its own sample folder. Start the path with ~/', { status: 403, exitCode: 2 });
     }
