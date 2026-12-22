@@ -4118,7 +4118,9 @@ export function createSlipdexStore(opts = {}) {
             { status: 409, exitCode: 1 }
           );
         }
-        const nextTitle = patch.title !== undefined ? synthesizeTitle(nextBody.text, patch.title) : cur.title;
+        // A title that was made from the text follows the text. A title that somebody wrote stays.
+        const titleFollowsText = cur.title === synthesizeTitle(existingBody.text);
+        const nextTitle = patch.title !== undefined || titleFollowsText ? synthesizeTitle(nextBody.text, patch.title) : cur.title;
         const nextState = patch.state !== undefined ? String(patch.state) : String(cur.state);
         if (!VALID_STATES.includes(nextState)) {
           throw new SlipdexError('INVALID_STATE', `Invalid state "${nextState}"`, { status: 422, exitCode: 2 });

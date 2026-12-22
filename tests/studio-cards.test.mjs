@@ -152,3 +152,13 @@ test('review covers project vaults: conflicts, suggestions and findings', async 
   assert.equal(after.stale.contradictionCandidates.length, 0, 'a settled pair must not come back');
   assert.ok(!after.audit.findings.some((finding) => finding.ruleId === 'BRAIN-005'));
 });
+
+test('A title that was made from the text follows a correction, a written title stays', (t) => {
+  const { store } = openWorkspace(t);
+  const automatic = store.rememberSlip({ vault: 'engineering', kind: 'fact', text: 'Backups run every night at two.' }, human).slip;
+  const corrected = store.editSlip('engineering', automatic.id, { ifRev: automatic.headRev, text: 'Backups run every hour.' }, human).slip;
+  assert.equal(corrected.title, 'Backups run every hour.');
+  const written = store.rememberSlip({ vault: 'engineering', kind: 'fact', title: 'Release day', text: 'Releases go out on Monday.' }, human).slip;
+  const moved = store.editSlip('engineering', written.id, { ifRev: written.headRev, text: 'Releases go out on Tuesday.' }, human).slip;
+  assert.equal(moved.title, 'Release day');
+});
