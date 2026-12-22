@@ -335,6 +335,58 @@ test('Every kind of link that the server knows has a text in both directions', (
   assert.deepEqual([...plain(openClient().run('edgeKinds')), 'compacted_from'].sort(), [...VALID_EDGE_KINDS].sort());
 });
 
+/** Opens the form that replaces a card, fills it in, and returns what was sent. */
+async function replaceCard(slip, fill = () => {}) {
+  const sent = [];
+  const client = openClient({ mode: 'live', fetch(target, body, method) {
+    sent.push({ target, body, method });
+    return { body: target.endsWith('/supersede') ? { newSlip: { ...slip, id: 9, headRev: 1 } } : { slip, nodes: [], edges: [], proposals: [], vaults: [], items: [] } };
+  } });
+  client.run('slipDialog(values, { replace: true })', slip);
+  fill((name) => client.content().control(name));
+  await client.content().submit();
+  assert.deepEqual(client.content().texts('.form-error'), [''], 'the form reports no error');
+  return sent.filter(({ method }) => method !== 'GET');
+}
+
+test('Replacing a card sends one request that keeps what the owner did not change', async () => {
+  const slip = { id: 4, vault: 'engineering', headRev: 3, title: 'Old', text: 'Old text', kind: 'fact', domain: 'backend', tags: ['a'], files: ['x.js'],
+    alternatives: 'Another way', pinned: true, tentative: true, expiresAt: Date.now() + 7 * 86_400_000, state: 'active' };
+  const kept = await replaceCard(slip, (control) => { control('text').value = 'New text'; });
+  assert.deepEqual(kept.map(({ method, target }) => [method, target]), [['POST', '/api/v1/slips/engineering/4/supersede']]);
+  assert.deepEqual(kept[0].body, { title: 'Old', text: 'New text', kind: 'fact', domain: 'backend', tags: ['a'], fix: '', rationale: '', actor: 'human',
+    pinned: true, humanVerified: true, ifRev: 3 });
+  const [longer] = await replaceCard(slip, (control) => { control('ttl').value = '30d'; });
+  assert.deepEqual([longer.body.ttl, longer.body.tentative], ['30d', true]);
+  const [forGood] = await replaceCard(slip, (control) => { control('ttl').value = ''; });
+  assert.deepEqual([forGood.body.ttl, forGood.body.tentative], ['none', false]);
+  const [never] = await replaceCard({ ...slip, tentative: false, expiresAt: null });
+  assert.equal('ttl' in never.body || 'tentative' in never.body, false);
+  const [expired] = await replaceCard({ ...slip, expiresAt: Date.now() - 1000 });
+  assert.deepEqual([expired.body.ttl, expired.body.tentative], ['none', false], 'a new card does not start out expired');
+  const [asAgent] = await replaceCard(slip, (control) => { control('actor').value = 'agent'; });
+  assert.equal('humanVerified' in asAgent.body, false);
+});
+
+test('Replacing a card in the static demo keeps the same fields', () => {
+  const card = { id: 1, vault: 'engineering', headRev: 2, rev: 2, state: 'active', title: 'Old', text: 'Old text', fix: 'Old fix', kind: 'fact', domain: 'backend', tags: ['a'],
+    files: ['x.js'], alternatives: 'Another way', pinned: true, tentative: true, expiresAt: 4e12, confidence: 0.6, humanVerified: true };
+  const replace = (values) => {
+    const client = openClient({ state: { slipsByVault: { engineering: [card] }, graph: { nodes: [card], edges: [] } } });
+    const { slip, proposal } = plain(client.run('staticReplace({ id: 1, vault: "engineering" }, values)', { text: 'New text', ifRev: 2, actor: 'human', ...values }));
+    return { client, slip, proposal, old: plain(client.run('staticDetail({ id: 1 }).slip')) };
+  };
+  const { slip, old } = replace({ humanVerified: true });
+  assert.deepEqual([slip.files, slip.alternatives, slip.fix, slip.tags, slip.pinned, slip.tentative, slip.expiresAt, slip.confidence, slip.title, slip.humanVerified],
+    [['x.js'], 'Another way', 'Old fix', ['a'], true, true, 4e12, 0.6, 'New text', true]);
+  assert.deepEqual([old.state, old.supersededBy, old.text], ['superseded', slip.id, 'Old text']);
+  const cleared = replace({ ttl: 'none', tentative: false, fix: '', pinned: false }).slip;
+  assert.deepEqual([cleared.expiresAt, cleared.tentative, cleared.fix, cleared.pinned, cleared.humanVerified], [null, false, '', false, false]);
+  assert.throws(() => replace({ ifRev: 1 }), /changed in the meantime/);
+  const waiting = replace({ actor: 'agent' });
+  assert.deepEqual([waiting.proposal.candidate.action, waiting.proposal.candidate.replacement.body.text, waiting.old.state], ['supersede', 'New text', 'active']);
+});
+
 test('Review says what an agent wants to do with a card', () => {
   const node = { id: 1, vault: 'engineering', title: 'One', state: 'active' };
   const wants = (candidate, extra) => {

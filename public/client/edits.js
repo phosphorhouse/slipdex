@@ -196,13 +196,15 @@ function slipDialog(slip, { replace = false } = {}) {
   const limits = [['', t('form.noLimit')], ['7d', t('form.week')], ['30d', t('form.month')], ['90d', t('form.quarter')]];
   // Left empty, the title is made from the text again, so that it cannot go on saying what the text no longer says.
   const ownTitle = titleRepeatsText(current.title, current.text) ? '' : current.title;
+  // A new card that starts out expired would never reach an agent.
+  const canKeepLimit = Boolean(current.expiresAt) && !(replace && isExpired(current));
   const title = replace ? t('form.replaceTitle') : editing ? t('form.editTitle') : t('cards.new');
   modal(title, form([
     replace && el('p', { className: 'muted span-all', text: t('form.replaceHelp', { title: titleOf(slip) }) }),
     field(t('card.text'), area('text', current.text, { required: true, minlength: 3, maxlength: 8000, rows: 5, autofocus: true }), true),
     field(t('card.title'), input('title', ownTitle, { maxlength: 96, placeholder: t('form.titleHelp') }), true),
-    field(t('form.fix'), area('fix', current.fix, { maxlength: 8000, rows: 2 }), true),
-    field(t('form.why'), area('rationale', current.rationale, { maxlength: 8000, rows: 2 }), true),
+    field(t('form.fix'), area('fix', current.fix, { maxlength: 4000, rows: 2 }), true),
+    field(t('form.why'), area('rationale', current.rationale, { maxlength: 4000, rows: 2 }), true),
     field(t('card.kind'), select('kind', kinds, current.kind || 'fact')),
     field(t('card.subject'), input('domain', current.domain || cardFilters.domain || 'general', { maxlength: 96, required: true })),
     field(t('card.tags'), input('tags', tagsOf(current.tags).join(', '), { placeholder: t('form.commas') })),
@@ -210,7 +212,7 @@ function slipDialog(slip, { replace = false } = {}) {
     el('div', { className: 'span-all' }, check('humanVerified', t('form.checked'), true)),
     el('div', { className: 'span-all' }, check('pinned', t('form.pinned'), Boolean(current.pinned))),
     el('details', { className: 'foldout span-all' }, [el('summary', { text: t('form.more') }), el('div', { className: 'form-grid' }, [
-      field(t('form.limit'), select('ttl', current.expiresAt ? [['keep', t('form.keepLimit', { date: dayOf(current.expiresAt) })], ...limits] : limits, current.expiresAt ? 'keep' : '')),
+      field(t('form.limit'), select('ttl', canKeepLimit ? [['keep', t('form.keepLimit', { date: dayOf(current.expiresAt) })], ...limits] : limits, canKeepLimit ? 'keep' : '')),
       field(t('form.writer'), select('actor', [['human', t('form.asYou')], ['agent', t('form.asAgent')]], 'human')),
     ])]),
   ], async (data) => {
@@ -218,24 +220,19 @@ function slipDialog(slip, { replace = false } = {}) {
     const ttl = data.get('ttl');
     const payload = {
       title: clean(data.get('title')), text: clean(data.get('text')), kind: data.get('kind'), domain: clean(data.get('domain')),
-      tags: tagsOf(data.get('tags')), fix: clean(data.get('fix')), rationale: clean(data.get('rationale')), actor: data.get('actor'),
+      tags: tagsOf(data.get('tags')), fix: clean(data.get('fix')), rationale: clean(data.get('rationale')), actor: data.get('actor'), pinned: data.has('pinned'),
     };
+    if (payload.actor === 'human') payload.humanVerified = data.has('humanVerified');
     if (payload.text.length < 3) throw new Error(t('error.tooShort'));
-    // "No limit" has to clear a limit that is already there.
+    // What the request does not name stays as it was, so "no limit" has to clear a limit that is already there.
     if (ttl && ttl !== 'keep') Object.assign(payload, { ttl, tentative: true });
-    else if (!ttl && current.expiresAt && !replace) Object.assign(payload, { ttl: 'none', tentative: false });
+    else if (!ttl && current.expiresAt) Object.assign(payload, { ttl: 'none', tentative: false });
     let result;
     if (replace) {
-      result = mode === 'live' ? await api(slipPath(slip) + '/supersede', 'POST', payload) : staticReplace(slip, payload);
+      const values = { ...payload, ifRev: revOf(slip) };
+      result = mode === 'live' ? await api(slipPath(slip) + '/supersede', 'POST', values) : staticReplace(slip, values);
       result = { ...result, slip: result.newSlip || result.slip };
-      // The replacement form has the same two switches, which the replace request itself does not take.
-      if (result.slip && payload.actor === 'human' && (data.has('humanVerified') || data.has('pinned'))) {
-        const marks = { ifRev: revOf(result.slip), humanVerified: data.has('humanVerified'), pinned: data.has('pinned'), actor: 'human' };
-        result = mode === 'live' ? await api(slipPath(result.slip), 'PATCH', marks) : staticChange(result.slip, 'edit', marks);
-      }
     } else {
-      payload.pinned = data.has('pinned');
-      if (payload.actor === 'human') payload.humanVerified = data.has('humanVerified');
       if (editing) {
         await changeSlip(slip, 'edit', { ...payload, ifRev: revOf(slip) });
         closeModal();

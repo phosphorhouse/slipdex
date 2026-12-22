@@ -161,11 +161,19 @@ function retireStatic(old, successor) {
   saveStaticEdge({ vault: vaultOf(old), fromId: successor.id, toId: Number(old.id), edgeKind: 'supersedes' });
 }
 
-function staticReplace(slip, values) {
-  const created = newStaticSlip({ ...values, vault: vaultOf(slip) });
-  if (created.slip) {
-    retireStatic(slip, created.slip);
+/** What `values` does not name stays as it was on the old card, except the title and the owner's check. */
+function staticReplace(slip, { ifRev, ttl, actor, title, humanVerified, ...named }) {
+  const { slip: head } = staticDetail(slip);
+  if (revOf(head) !== ifRev) throw new Error(t('error.changedMeanwhile'));
+  const body = { ...bodyOf(head), ...named, ...(ttl ? { expiresAt: staticExpiry({ ttl }) } : {}) };
+  const origin = { sourceActor: actor || 'human', sourceHarness: 'studio', recordedAt: Date.now() };
+  const values = { ...body, title: title || body.text.slice(0, 96) };
+  if (actor === 'agent' && isLocked(head)) {
+    const candidate = { action: 'supersede', title: head.title, body: bodyOf(head), state: 'superseded', replacement: { title: values.title, body: bodyOf(body) } };
+    return { action: 'proposed', oldSlip: head, proposal: staticProposal(head, candidate, origin) };
   }
+  const created = newStaticSlip({ ...values, vault: vaultOf(head), humanVerified: actor !== 'agent' && Boolean(humanVerified) }, origin, true);
+  retireStatic(head, created.slip);
   return created;
 }
 
