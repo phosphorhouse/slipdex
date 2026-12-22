@@ -15,7 +15,7 @@ const ENGLISH_FILLERS = [
   'avoid', 'ban', 'be', 'been', 'before', 'being', 'both', 'but', 'by', 'can', 'could', 'did', 'do', 'does', 'doing', 'done', 'dont',
   'each', 'every', 'for', 'from', 'get', 'got', 'had', 'has', 'have', 'he', 'her', 'here', 'his', 'how', 'i', 'if', 'in', 'into',
   'is', 'it', 'its', 'just', 'less', 'let', 'like', 'made', 'make', 'many', 'may', 'me', 'more', 'much', 'must', 'my', 'need',
-  'never', 'no', 'not', 'of', 'on', 'only', 'or', 'our', 'out', 'over', 'per', 'please', 'prefer', 'she', 'should', 'so', 'some', 'such',
+  'never', 'no', 'not', 'of', 'on', 'once', 'only', 'or', 'our', 'out', 'over', 'per', 'please', 'prefer', 'she', 'should', 'so', 'some', 'such',
   'than', 'that', 'the', 'their', 'them', 'then', 'there', 'these', 'they', 'this', 'those', 'to', 'too', 'under', 'us', 'use',
   'used', 'using', 'very', 'via', 'want', 'was', 'we', 'were', 'what', 'when', 'where', 'which', 'who', 'whose', 'why',
   'will', 'with', 'would', 'you', 'your',
@@ -26,7 +26,7 @@ const TURKISH_FILLERS = [
   'muyuz', 'nasil', 'ne', 'neden', 'nerede', 'nereden', 'nereye', 'neydi', 'nicin', 'niye', 'olan', 'olarak', 'sen',
   'siz', 'su', 'var', 've', 'veya', 'ya', 'yok', 'yoksa', 'gerek', 'gerekir', 'lazim', 'kullaniyoruz', 'kullaniyorduk',
   'kullanmaliyim', 'kullanalim', 'kullanayim', 'yapiyoruz', 'yapmaliyim', 'yapalim', 'yapayim', 'ediyoruz', 'etmeliyim',
-  'bugun', 'simdi', 'olsun', 'olmali', 'istiyorum', 'istiyorduk', 'bunun', 'buna', 'bunlar', 'bunlari', 'sunu', 'burada', 'nedir', 'hangisini',
+  'bugun', 'simdi', 'olsun', 'olmali', 'istiyorum', 'istiyorduk', 'bunun', 'buna', 'bunlar', 'bunlari', 'sunu', 'burada', 'nedir', 'hangisini', 'sonra',
 ];
 export const QUERY_FILLERS = new Set([...ENGLISH_FILLERS, ...TURKISH_FILLERS]);
 // Turkish verbs that only carry the grammar of a question ("yaparız", "kullanılacak", "veriyor"), in any person or tense.
@@ -35,7 +35,7 @@ const TURKISH_LIGHT_VERB = /^(?:yap|ed|et|ol|kullan|ver)(?:[iu]l[iu]r$|[ae]r$|[a
 const VAGUE_WORDS = new Set([
   'work', 'one', 'thing', 'something', 'everything', 'way', 'happen', 'next', 'help', 'tell', 'know', 'think', 'mean', 'look', 'see', 'say',
   'going', 'try', 'time', 'now', 'first', 'last', 'best', 'better', 'good', 'right', 'ok', 'okay', 'sure', 'other', 'else', 'same', 'possible',
-  'zaman', 'sey', 'seyi', 'seyler', 'sebep', 'yardim', 'sonra', 'once', 'dogru', 'iyi', 'baska', 'ayni', 'tamam', 'mumkun', 'yer',
+  'zaman', 'sey', 'seyi', 'seyler', 'sebep', 'yardim', 'dogru', 'iyi', 'baska', 'ayni', 'tamam', 'mumkun', 'yer',
   'calis', 'calisir', 'secmeliyim', 'secmeliyiz', 'secelim', 'oldu', 'olmus', 'anlat', 'soyle',
 ]);
 const TURKISH_CUES = new Set(TURKISH_FILLERS.filter((word) => word.length > 2 && !['ben', 'var', 'sen'].includes(word)));
@@ -63,7 +63,7 @@ const GLOSSARY = [
   ['server', 'sunucu'],
   ['log', 'gunluk', 'kayit'],
   ['delete', 'remove', 'sil', 'silme', 'kaldir'],
-  ['error', 'exception', 'failure', 'hata'],
+  ['error', 'exception', 'failure', 'fail', 'hata'],
   ['bug', 'defect', 'hata', 'sorun'],
   ['fix', 'solution', 'cozum', 'duzelt'],
   ['test', 'sinama'],
@@ -141,6 +141,11 @@ const GLOSSARY = [
   ['midnight', 'gece yarisi'],
   ['friday', 'cuma'], ['monday', 'pazartesi'], ['tuesday', 'sali'], ['wednesday', 'carsamba'],
   ['thursday', 'persembe'], ['saturday', 'cumartesi'], ['sunday', 'pazar'],
+  ['day', 'gun'], ['week', 'hafta'], ['month', 'ay'], ['year', 'yil'],
+  ['first', 'ilk', 'birinci'], ['second', 'ikinci'],
+  ['immediately', 'at once', 'right away', 'hemen', 'aninda'],
+  ['keep', 'retain', 'sakla'],
+  ['process', 'transaction', 'islem'],
   ['schedule', 'routine', 'takvim', 'program'],
   ['meeting', 'toplanti'],
   ['duplicate', 'twice', 'double', 'cift', 'iki kez', 'tekrar'],
@@ -170,8 +175,9 @@ const TURKISH_ENDINGS = [
   'sini', 'sunu', 'sina', 'suna', 'inin', 'unun', 'inda', 'unda', 'indan', 'undan', 'imin', 'umun', 'imi', 'umu', 'ini', 'unu', 'ina', 'una',
   'mesi', 'masi', 'meyi', 'mayi', 'mek', 'mak', 'ken',
   'mizi', 'miz', 'min', 'mun', 'nin', 'nun', 'dan', 'den', 'tan', 'ten', 'lik', 'luk', 'im', 'um', 'in', 'un', 'da', 'de', 'ta', 'te', 'si', 'su', 'yi', 'yu',
-  'ya', 'ye', 'na', 'ne', 'ma', 'me', 'li', 'lu', 'la', 'le', 'mi', 'mu', 'i', 'u', 'a', 'e',
+  'ya', 'ye', 'na', 'ne', 'ma', 'me', 'li', 'lu', 'la', 'le', 'mi', 'mu', 'an', 'en', 'i', 'u', 'a', 'e',
 ];
+const TURKISH_VERB_ENDING = /yor|[ae]ca[gk]|[ae]ce[gk]|m[ae]l[iu]|bil/;
 // Shorter stems are too often a different word ("bugün" is not "bug"), except for these.
 const SHORT_TURKISH_STEMS = new Set(['dil', 'mor', 'sil', 'kur', 'yol', 'dal', 'ses', 'yaz', 'kdv']);
 const TURKISH_HARDENING = new Map([['g', 'k'], ['b', 'p'], ['d', 't']]);
@@ -206,8 +212,12 @@ function turkishStems(word) {
     if (hard) stems.push(current.slice(0, -1) + hard);
     // "patla" loses its last vowel in "patlıyor".
     if (/^[iu]yor/.test(ending)) stems.push(`${current}a`, `${current}e`);
+    // The passive adds one more ending to the verb: "saklanıyor" is "sakla", "siliniyor" is "sil".
+    if (TURKISH_VERB_ENDING.test(ending)) stems.push(current.replace(/(?:[iu][ln]|(?<=[ae])n)$/, ''));
   }
-  return [...new Set(stems)].filter((stem) => stem.length >= 4 || SHORT_TURKISH_STEMS.has(stem));
+  // The plural ending is long enough to trust a short stem: "loglar" is "log".
+  const plural = /^(.{3})l[ae]r/.exec(word)?.[1];
+  return [...new Set(stems)].filter((stem) => stem.length >= 4 || stem === plural || SHORT_TURKISH_STEMS.has(stem));
 }
 
 const GLOSSARY_WORDS = new Map();

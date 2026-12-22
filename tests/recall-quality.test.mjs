@@ -9,6 +9,7 @@ import { importExternal } from '../src/interop.mjs';
 import { createLeaseManager } from '../src/leases.mjs';
 import { syncMemoryPacks } from '../src/packs.mjs';
 import { buildMemoryRadar } from '../src/radar.mjs';
+import { queryConcepts } from '../src/search-text.mjs';
 import { createSlipdexStore } from '../src/store.mjs';
 import { blindCases } from './fixtures/recall-blind-cases.mjs';
 import { subjectlessQuestions } from './fixtures/recall-everyday-cases.mjs';
@@ -84,6 +85,23 @@ test('recall marks one shared word as partial and hides it next to a real match'
   const strong = store.recallSlips('argon2id password', { noTouch: true });
   assert.equal(strong.hits[0].match, 'full');
   assert.ok(strong.hits.every((hit) => hit.match === 'full'));
+});
+
+test('recall understands short Turkish plurals, passive verbs and everyday words', (t) => {
+  const stems = (word) => queryConcepts([word, 'nasil'])[0]?.terms.map(({ term }) => term) || [];
+  for (const [word, stem] of [['loglar', 'log'], ['buglari', 'bug'], ['saklaniyor', 'sakla'], ['siliniyor', 'sil'], ['yazan', 'yaz']]) {
+    assert.ok(stems(word).includes(stem), `${word} should give ${stem}`);
+  }
+  assert.ok(!stems('bugunku').includes('bug'), 'a short stem needs a plural ending');
+  const { store } = openStore(t);
+  const ids = seedRecallFixture(store);
+  for (const [q, key] of [
+    ['loglar kaç gün saklanıyor', 'log-retention'], ['kaç gün sonra loglar siliniyor', 'log-retention'],
+    ['ikinci yazan islem hemen hata veriyor sqlite de', 'wal-busy'], ['hata düzeltmeden önce ne yazmalıyım', 'test-first'],
+  ]) {
+    const [first] = store.recallSlips(q, { noTouch: true }).hits;
+    assert.deepEqual([first?.id, first?.match], [ids.get(key), 'full'], q);
+  }
 });
 
 test('a search for verified cards looks past the first page of unverified ones', (t) => {
