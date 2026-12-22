@@ -8,7 +8,7 @@ export const reportedCases = [
   { memory: 'Sunucuları yeniden başlat', q: 'Sunucudan mı?', match: 'full' },
 ];
 
-/** Written before the change that they check, by someone who knew the search code. Nothing was tuned on them. */
+/** Written before the change that they check, by someone who knew the search code. Their results were seen while the rules were adjusted. */
 export const unseenMeaningCases = [
   { memory: 'The HTTP client gives up after five seconds.', q: 'Who is our biggest customer?', match: 'none' },
   { memory: 'Git checkout needs a clean working tree.', q: 'Which payment provider did we pick?', match: 'none' },

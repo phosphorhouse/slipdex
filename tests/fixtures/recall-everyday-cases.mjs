@@ -1,6 +1,7 @@
 /**
  * Everyday questions about the entries of `recall-cases.mjs`, written before the ranking changes that
- * they check, by someone who knew the search code. Nothing was tuned on `everydayCases`.
+ * they check, by someone who knew the search code. The questions about API keys and vacation days have been
+ * used for tuning since then.
  */
 export const everydayCases = [
   { q: 'where do we keep api keys', expect: 'env-secrets' },
@@ -31,7 +32,7 @@ export const subjectlessQuestions = [
   'şimdi ne yapacağız', 'bunun sebebi ne', 'hangisini seçmeliyim', 'ne zaman',
 ];
 
-/** One shared word in a longer question is not an answer. Written before the rule for that, and not tuned on. */
+/** One shared word in a longer question is not an answer. Written before the rule for that; the word lists were adjusted on them afterwards. */
 export const confidenceCases = [
   { q: 'what is the guest password for the projector', expect: null },
   { q: 'how many parking days are included', expect: null },
