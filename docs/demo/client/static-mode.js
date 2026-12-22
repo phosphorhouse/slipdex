@@ -86,15 +86,28 @@ function staticStoreSlip(slip, previous) {
 
 const localUuid = (prefix) => prefix + (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(++localId));
 
+const cardParts = ['kind', 'domain', 'text', 'fix', 'rationale', 'alternatives', 'tags', 'files', 'confidence', 'pinned', 'tentative', 'expiresAt'];
+/** The part of a card that has versions, in the shape that the server uses for suggestions. */
+const bodyOf = (slip) => Object.fromEntries(cardParts.filter((key) => slip[key] != null).map((key) => [key, slip[key]]));
+const isLocked = (slip) => isChecked(slip) || flag(slip, 'legacyLocked', 'legacy_locked') || Boolean(slip.pinned);
+
+function staticProposal(slip, candidate, origin) {
+  const proposal = { proposalId: localUuid('proposal-'), vault: vaultOf(slip), memoryId: slip.id, baseRev: revOf(slip),
+    currentHeadRev: revOf(slip), candidate, status: 'pending', origin };
+  state.proposals = [proposal, ...all(state.proposals)];
+  return proposal;
+}
+
 function newStaticSlip(payload, origin = null, forceCreate = false) {
   const vault = payload.vault;
-  const id = Math.max(0, ...staticSlips().filter((item) => vaultOf(item) === vault).map((item) => Number(item.id) || 0),
+  const id = payload.id ?? Math.max(0, ...staticSlips().filter((item) => vaultOf(item) === vault).map((item) => Number(item.id) || 0),
     ...all(state.proposals).filter((item) => vaultOf(item) === vault).map((item) => Number(item.memoryId) || 0)) + 1;
-  const draft = { ...payload, id, title: payload.title || payload.text.slice(0, 96), headRev: 1, rev: 1, state: 'active',
-    repeatCount: 1, hitCount: 0, createdAt: Date.now(), updatedAt: Date.now(), expiresAt: staticExpiry(payload), origin: origin || { sourceActor: payload.actor, sourceHarness: 'studio' } };
-  if (payload.actor === 'agent' && !forceCreate) {
+  const { ttl, actor, ifRev, ...content } = payload;
+  const draft = { ...content, id, title: payload.title || payload.text.slice(0, 96), headRev: 1, rev: 1, state: 'active',
+    repeatCount: 1, hitCount: 0, createdAt: Date.now(), updatedAt: Date.now(), expiresAt: ttl ? staticExpiry(payload) : payload.expiresAt ?? null, origin: origin || { sourceActor: actor, sourceHarness: 'studio' } };
+  if (actor === 'agent' && !forceCreate) {
     const proposal = { proposalId: localUuid('proposal-'), vault, memoryId: id, baseRev: 0, create: true,
-      candidate: draft, status: 'pending', origin: draft.origin };
+      candidate: { action: 'create', title: draft.title, body: bodyOf(draft) }, status: 'pending', origin: draft.origin };
     state.proposals = [proposal, ...all(state.proposals)];
     return { action: 'proposed', proposal };
   }
@@ -134,22 +147,33 @@ function staticChange(slip, operation, payload) {
   const draft = { ...head, ...changes, id: head.id, vault: vaultOf(head), rev: nextRev, headRev: nextRev,
     humanVerified: operation === 'undo' ? flag(head, 'humanVerified', 'human_verified') : changes.humanVerified ?? head.humanVerified,
     legacyLocked: head.legacyLocked, origin: { sourceActor: payload.actor || 'human', sourceHarness: 'studio', recordedAt: Date.now() }, updatedAt: Date.now() };
-  if (payload.actor === 'agent' && (flag(head, 'humanVerified', 'human_verified') || flag(head, 'legacyLocked', 'legacy_locked'))) {
-    const proposal = { proposalId: localUuid('proposal-'), vault: vaultOf(head), memoryId: head.id, baseRev: revOf(head),
-      currentHeadRev: revOf(head), candidate: draft, status: 'pending', origin: draft.origin };
-    state.proposals = [proposal, ...all(state.proposals)];
-    return { action: 'proposed', slip: head, proposal };
+  if (payload.actor === 'agent' && isLocked(head)) {
+    const candidate = { action: operation, ...(toRev ? { toRev } : {}), title: draft.title, body: bodyOf(draft), state: statusOf(draft) };
+    return { action: 'proposed', slip: head, proposal: staticProposal(head, candidate, draft.origin) };
   }
   if (draft.state !== 'active' || ttl || changes.humanVerified) dropStaticReview(new Set([keyOf(head)]));
   return { action: operation === 'undo' ? 'restored' : operation === 'archive' ? 'archived' : 'updated', slip: staticStoreSlip(draft, detail) };
 }
 
-function staticReplace(slip, values) {
-  const created = newStaticSlip({ ...values, vault: vaultOf(slip) });
-  if (created.slip) {
-    staticChange(slip, 'edit', { ifRev: revOf(slip), actor: 'human', state: 'superseded', supersededBy: created.slip.id });
-    saveStaticEdge({ vault: vaultOf(slip), fromId: created.slip.id, toId: Number(slip.id), edgeKind: 'supersedes' });
+/** The old card stays readable and points to the one that took its place. */
+function retireStatic(old, successor) {
+  staticChange(old, 'edit', { ifRev: revOf(old), actor: 'human', state: 'superseded', supersededBy: successor.id });
+  saveStaticEdge({ vault: vaultOf(old), fromId: successor.id, toId: Number(old.id), edgeKind: 'supersedes' });
+}
+
+/** What `values` does not name stays as it was on the old card, except the title and the owner's check. */
+function staticReplace(slip, { ifRev, ttl, actor, title, humanVerified, ...named }) {
+  const { slip: head } = staticDetail(slip);
+  if (revOf(head) !== ifRev) throw new Error(t('error.changedMeanwhile'));
+  const body = { ...bodyOf(head), ...named, ...(ttl ? { expiresAt: staticExpiry({ ttl }) } : {}) };
+  const origin = { sourceActor: actor || 'human', sourceHarness: 'studio', recordedAt: Date.now() };
+  const values = { ...body, title: title || body.text.slice(0, 96) };
+  if (actor === 'agent' && isLocked(head)) {
+    const candidate = { action: 'supersede', title: head.title, body: bodyOf(head), state: 'superseded', replacement: { title: values.title, body: bodyOf(body) } };
+    return { action: 'proposed', oldSlip: head, proposal: staticProposal(head, candidate, origin) };
   }
+  const created = newStaticSlip({ ...values, vault: vaultOf(head), humanVerified: actor !== 'agent' && Boolean(humanVerified) }, origin, true);
+  retireStatic(head, created.slip);
   return created;
 }
 
@@ -166,23 +190,49 @@ function saveStaticEdge(payload) {
   }
 }
 
+function acceptStaticProposal({ baseRev, candidate, origin }, ref) {
+  const detail = staticDetail(ref);
+  const head = detail.slip;
+  if (Number(baseRev) !== revOf(head)) throw new Error(t('proposal.stale'));
+  const { action: name, replacement } = candidate;
+  if (name === 'supersede' && replacement) {
+    retireStatic(head, newStaticSlip({ ...replacement.body, title: replacement.title, vault: vaultOf(head), humanVerified: true }, origin, true).slip);
+    return;
+  }
+  const next = revOf(head) + 1;
+  // A field that the suggestion leaves out ends up empty, like on the server.
+  const cleared = candidate.body && Object.fromEntries(cardParts.map((key) => [key, undefined]));
+  const slip = staticStoreSlip({ ...head, ...cleared, ...(candidate.body && bodyOf(candidate.body)), title: candidate.title || head.title, state: candidate.state || 'active',
+    supersededBy: candidate.state === 'superseded' ? head.supersededBy : null, rev: next, headRev: next, updatedAt: Date.now(), origin: origin || head.origin }, detail);
+  if (statusOf(slip) !== 'active') dropStaticReview(new Set([keyOf(slip)]));
+}
+
+/** Links that come with a suggestion. One that also needs another suggestion waits for that one, and is gone if either is rejected. */
+function settleStaticLinks(proposal, outcome) {
+  const same = (one) => (two) => ['fromId', 'toId', 'edgeKind'].every((key) => String(one[key]) === String(two[key]));
+  for (const edge of all(proposal.deferredEdges)) {
+    const other = edge.requiresCompanionApproval && pending(state.proposals).find((item) => vaultOf(item) === vaultOf(proposal) &&
+      proposalId(item) !== proposalId(proposal) && all(item.deferredEdges).some(same(edge)));
+    if (other) {
+      other.deferredEdges = outcome === 'accepted' ? other.deferredEdges.map((item) => same(edge)(item) ? { ...item, requiresCompanionApproval: false } : item)
+        : other.deferredEdges.filter((item) => !same(edge)(item));
+    } else if (outcome === 'accepted' && !edge.requiresCompanionApproval && !all(graphData().edges).some((item) => vaultOf(item) === vaultOf(proposal) && same(edge)(item))) {
+      saveStaticEdge({ vault: vaultOf(proposal), fromId: edge.fromId, toId: edge.toId, edgeKind: edge.edgeKind, label: edge.label });
+    }
+  }
+}
+
 function decideStaticProposal(proposal, ref, outcome) {
   const id = proposalId(proposal);
   if (![...pending(state.proposals), ...pending(state.detailsByKey[keyOf(ref)]?.proposals)].some((item) => proposalId(item) === id)) {
     throw new Error(t('error.alreadyDecided'));
   }
   if (outcome === 'accepted') {
-    const draft = revisionContent(proposal.candidate);
-    if (proposal.create) staticStoreSlip({ ...draft, humanVerified: false });
-    else {
-      const detail = staticDetail(ref);
-      const head = detail.slip;
-      if (Number(proposal.baseRev) !== revOf(head)) throw new Error(t('proposal.stale'));
-      const next = revOf(head) + 1;
-      staticStoreSlip({ ...head, ...draft, vault: vaultOf(head), id: head.id, rev: next, headRev: next, updatedAt: Date.now(),
-        humanVerified: head.humanVerified, legacyLocked: head.legacyLocked, origin: proposal.origin || head.origin }, detail);
-    }
+    const { title, body } = proposal.candidate;
+    if (createsCard(proposal)) newStaticSlip({ ...body, title, vault: ref.vault, id: ref.id, humanVerified: false }, proposal.origin, true);
+    else acceptStaticProposal(proposal, ref);
   }
+  settleStaticLinks(proposal, outcome);
   state.proposals = all(state.proposals).filter((item) => proposalId(item) !== id);
   const detail = state.detailsByKey[keyOf(ref)];
   if (detail) detail.proposals = all(detail.proposals).map((item) => proposalId(item) === id ? { ...item, status: outcome } : item);

@@ -15,7 +15,8 @@ async function loadCards(append = false) {
   const version = ++cardQueryVersion;
   if (mode === 'live') {
     const { show, checked, ...filters } = cardFilters;
-    const page = await api('/cards' + qs({ ...filters, ...showOptions[show], verified: checked, limit: 50, cursor: append ? cardCursor : undefined }));
+    const page = await api('/cards' + qs({ ...filters, ...showOptions[show], verified: checked, limit: 50, cursor: append ? cardCursor : undefined }))
+      .catch((error) => { if (version === cardQueryVersion) throw error; });
     if (version !== cardQueryVersion) return;
     cardItems = append ? [...cardItems, ...all(page.items)] : all(page.items);
     cardCursor = page.nextCursor;
@@ -232,13 +233,6 @@ function originLabel(item) {
   return [writerLabel(item), session, turn != null ? t('card.turn', { n: turn }) : ''].filter(Boolean).join(', ');
 }
 
-/** The written parts of a card as plain text, for comparing versions line by line. */
-function cardText(item) {
-  const value = revisionContent(item);
-  return [value.text || '', value.fix ? t('card.fix') + '\n' + value.fix : '', value.rationale ? t('card.why') + '\n' + value.rationale : '',
-    value.alternatives ? t('card.alternatives') + '\n' + value.alternatives : ''].filter(Boolean).join('\n\n');
-}
-
 function renderOpenCard(moveFocus = false) {
   const target = $('open-card');
   if (!target) return;
@@ -332,7 +326,7 @@ function cardAnswers(slip, history) {
     verdict = t('truth.checked', { date: dayOf(checkedSince(history)) });
     answers = [archive, action(t('card.uncheck'), () => edit({ humanVerified: false }), { className: 'quiet' })];
   } else {
-    verdict = t('truth.unchecked');
+    verdict = t(slip.pinned || slip.locked ? 'truth.uncheckedLocked' : 'truth.unchecked');
     answers = [action(t('card.confirm'), () => edit({ humanVerified: true }), { className: 'primary', icon: 'check' }), archive];
   }
   const first = history.get(Math.min(...history.keys()));
@@ -393,13 +387,27 @@ function versionList(slip, history, head) {
     ]))))], { count: versions.length, open: revision !== head });
 }
 
+/** How a link reads. A kind that this page does not know is shown as it is. */
+function linkLabel(kind, incoming = false) {
+  const key = 'link.' + kind + (incoming ? '.in' : '');
+  return hasLabel(key) ? t(key) : kind;
+}
+
+/** What somebody wrote on a link. The labels that Slipdex puts there itself only repeat the kind of link. */
+function linkNote({ edgeKind, label }) {
+  if (label === 'both are right') return t('review.bothRight');
+  return [edgeKind, 'auto:shared-context', 'Compacted from'].includes(label) ? '' : clean(label);
+}
+
 function linkList(slip, edges) {
   return foldout(t('card.links'), [el('ul', { className: 'plain-list' }, all(edges).map((edge) => {
     const outgoing = String(edge.fromId) === String(slip.id);
     const other = outgoing ? edge.toId : edge.fromId;
     const kind = edge.edgeKind || 'relates_to';
-    return el('li', {}, el('button', {
+    const note = linkNote(edge);
+    return el('li', {}, [el('button', {
       type: 'button', className: 'list-button', onclick: () => openCard({ vault: vaultOf(slip), id: other }).catch((error) => notify(error.message)),
-    }, [el('span', { text: titleByRef(vaultOf(slip), other) }), el('span', { className: 'muted', text: t(outgoing ? 'link.' + kind : 'link.' + kind + '.in') })]));
+    }, [el('span', { text: titleByRef(vaultOf(slip), other) }), el('span', { className: 'muted', text: linkLabel(kind, !outgoing) })]),
+    note && text(note, 'muted link-note')]);
   }))], { count: all(edges).length });
 }

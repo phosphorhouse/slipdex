@@ -92,7 +92,7 @@ function buildNav() {
     return el('button', {
       type: 'button', className: 'nav-button', 'data-bench': id, title: t('nav.' + id), onclick: () => navigate(id, true),
       'aria-current': id === active ? 'page' : undefined,
-    }, [icon(symbol, 18), el('span', { className: 'nav-label', text: t('nav.' + id) }), 
+    }, [icon(symbol, 18), el('span', { className: 'nav-label', text: t('nav.' + id) }),
       waiting > 0 && el('span', { className: 'nav-count', title: t('nav.waiting', { count: fmt.format(waiting) }), text: fmt.format(waiting) })]);
   };
   const more = Boolean(preferences.moreOpen) || moreViews.some(([id]) => id === active);

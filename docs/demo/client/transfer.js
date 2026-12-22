@@ -26,21 +26,45 @@ function reportSentence(report) {
   });
 }
 
-const reportBox = (report) => el('div', { className: 'notice', role: 'status' }, [
-  text(reportSentence(report)), ...all(report.warnings).slice(0, 5).map((warning) => text(warning, 'muted')),
+/** Which vaults the cards go to, unless all of them go to the usual one. */
+function reportVaults(report) {
+  const counts = new Map();
+  for (const { vault } of all(report.preview)) if (vault) counts.set(vault, (counts.get(vault) || 0) + 1);
+  return counts.size && [...counts.keys()].some((name) => name !== 'engineering')
+    ? t('transfer.vaults', { vaults: [...counts].map(([name, count]) => vaultLabel(name) + ' (' + fmt.format(count) + ')').join(', ') }) : '';
+}
+
+const reportBox = (report) => report.error ? text(report.error, 'form-error') : el('div', { className: 'notice', role: 'status' }, [
+  text(reportSentence(report)), reportVaults(report) && text(reportVaults(report)), ...all(report.warnings).slice(0, 5).map((warning) => text(warning, 'muted')),
   foldout(t('transfer.details'), [preview(JSON.stringify(report, null, 2), t('transfer.details'))]),
 ]);
 
+/** An import saves everything or nothing. After an error the owner should know that nothing is half done. */
+async function importFile(payload) {
+  try {
+    return await api('/interop/import', 'POST', payload);
+  } catch (error) {
+    throw payload.dryRun ? error : new Error(t('transfer.nothingSaved', { reason: error.message }));
+  }
+}
+
 async function migrateSource(source, dryRun) {
   requireWrite();
-  const vault = source.recommendedVault || 'engineering';
   if (mode === 'live') {
-    const report = source.format === 'harvest' ? await api('/harvest', 'POST', { since: '30d', dryRun })
-      : await api('/interop/import', 'POST', { sourcePath: source.path, format: source.format, vault, dryRun });
-    sourceReport = { ...report, dryRun, sourceId: source.id };
+    try {
+      // Without a vault, each card goes to the one that the file names for it.
+      const report = source.format === 'harvest' ? await api('/harvest', 'POST', { since: '30d', dryRun })
+        : await importFile({ sourcePath: source.path, format: source.format, dryRun });
+      sourceReport = { ...report, dryRun, sourceId: source.id };
+    } catch (error) {
+      // The message can name the entry that has to be fixed, so it stays on the page.
+      sourceReport = { error: error.message, sourceId: source.id };
+      if (active === 'transfer') renderTransfer();
+      return;
+    }
   } else {
     const existing = staticSlips().some((slip) => slip.origin?.externalRef === source.id);
-    if (!dryRun && !existing) newStaticSlip({ vault, kind: 'fact', domain: 'interop', actor: 'human',
+    if (!dryRun && !existing) newStaticSlip({ vault: 'engineering', kind: 'fact', domain: 'interop', actor: 'human',
       title: source.label, text: 'Demo import from ' + source.path, tags: [source.format] },
       { sourceActor: 'import', sourceHarness: source.tool, externalRef: source.id });
     sourceReport = { sourceId: source.id, dryRun, imported: existing ? 0 : 1, deduplicated: existing ? 1 : 0 };
@@ -72,6 +96,11 @@ function renderTransfer() {
   const sources = all(state.discoveredSources);
   const searching = mode === 'live' && !state.discoveredSources && !discoveryError;
   const direction = bridgeReport?.direction || 'export';
+  const vaultChoice = el('div');
+  // Only an import can leave the vault to the file.
+  const showVaults = (name, chosen) => vaultChoice.replaceChildren(field(t('card.vault'), select('vault',
+    [...(name === 'import' ? [['', t('transfer.ownVault')]] : []), ...vaultNames().map((vault) => [vault, vaultLabel(vault)])], chosen)));
+  showVaults(direction, bridgeReport?.vault ?? (direction === 'import' ? '' : 'engineering'));
   $('transfer').replaceChildren(
     heading('transfer', t('nav.transfer'), t('transfer.subtitle')),
     el('div', { className: 'split' }, [
@@ -83,9 +112,10 @@ function renderTransfer() {
       ]),
       panel(t('transfer.files'), [
         form([
-          field(t('transfer.direction'), select('direction', [['export', t('transfer.out')], ['import', t('transfer.in')]], direction)),
+          field(t('transfer.direction'), select('direction', [['export', t('transfer.out')], ['import', t('transfer.in')]], direction, {
+            onchange: (event) => showVaults(event.target.value, event.target.value === 'import' ? '' : 'engineering') })),
           field(t('transfer.format'), select('format', adapters.map((name) => [name, t('format.' + name)]), bridgeReport?.format || 'obsidian')),
-          field(t('card.vault'), select('vault', vaultNames().map((name) => [name, vaultLabel(name)]), bridgeReport?.vault || 'engineering')),
+          vaultChoice,
           field(t('transfer.path'), input('targetPath', bridgeReport?.path || '~/slipdex-export', { required: true, maxlength: 260, spellcheck: 'false' })),
           el('div', { className: 'span-all' }, check('dryRun', t('transfer.dryRun'), true)),
           el('div', { className: 'span-all' }, check('includeSharedProfile', t('transfer.withProfile'), false)),
@@ -97,7 +127,7 @@ function renderTransfer() {
           const result = mode !== 'live' ? { dryRun: true, demo: true,
             ...(name === 'export' ? { exportedCount: staticSlips().filter((slip) => vaultOf(slip) === vault && statusOf(slip) === 'active').length, targetPath: path } : { imported: 0 }) }
             : name === 'export' ? await api('/interop/export', 'POST', { targetPath: path, format, vault, includeSharedProfile: data.has('includeSharedProfile'), dryRun })
-              : await api('/interop/import', 'POST', { sourcePath: path, format, vault, dryRun });
+              : await importFile({ sourcePath: path, format, ...(vault ? { vault } : {}), dryRun });
           bridgeReport = { ...result, direction: name, format, vault, path };
           if (name === 'import' && !dryRun && mode === 'live') await refreshMemory();
           renderTransfer();

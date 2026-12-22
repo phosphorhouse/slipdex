@@ -15,11 +15,11 @@ All notable changes to Slipdex are documented in this file.
 - **Search understands loosely worded questions:** Word forms, Turkish endings and common synonyms match. Hits that share only some words are marked `"match": "partial"` and limited in number.
 - **Studio opens a large memory without waiting for the checks:** Cards appear first. With 2,000 cards the checks themselves take about 0.5 s instead of 3.5 s.
 - **The Studio client is split into files under `public/client/`.** There is still no build step and no runtime dependency.
-
 - **Pinned entries belong to the owner:** An agent that wants to change, archive, replace or restore a pinned entry creates a suggestion, as it already did for checked entries.
 - **Agents see their own project only:** Suggestions, audits, counts, packs and the start-up summary leave out other projects. `--vault project:<slug>` still opens one by name.
 - **An import without `--vault` puts each entry back where it belongs,** and is saved completely or not at all.
 - **`supersede` keeps what you do not name:** Files, alternatives, tags, fix, rationale, pin and end date come over from the old entry.
+- **Review shows what a "yes" does:** Suggestions to archive, restore or replace a card say so, changed fields such as files, pin and end date are listed, and notes that come with a suggestion are visible. Similar cards are shown in full.
 
 ### Fixed
 - Private notes stay in the private vault when an imported row also names a project.
@@ -28,6 +28,11 @@ All notable changes to Slipdex are documented in this file.
 - An entry that was replaced, restored and replaced again knows its successor.
 - An agent can no longer name a successor for a checked or pinned entry through a link.
 - The Studio demo reads and writes only its own sample folder.
+- An answer in Studio counts for the version on the page. If the card changed since then, the page loads it again.
+- Studio replaces a card in one step, so a failure can no longer leave two active cards, and late answers no longer cover the card that is open now.
+- A question without a subject, such as "what did we decide", returns nothing instead of unrelated entries.
+- `--verified` searches all checked entries and not only the first matches.
+- A large import is about four times as fast.
 - Expired entries no longer appear in search, memory packs and the start-up summary.
 - The start-up summary shows newly pinned rules, the pack of the current project and the next step of the last handoff.
 - Audits, conflict checks and the suggestion inbox cover every readable vault, not only `engineering`.
