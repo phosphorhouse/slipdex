@@ -302,6 +302,21 @@ test('Every change of a suggested correction is visible', (t) => {
   assert.match(change({ action: 'merge' }).texts('.notice').join(), /"merge"/);
 });
 
+test('Two values that read the same are shown exactly', () => {
+  const client = openClient();
+  const slip = { id: 1, vault: 'engineering', headRev: 1, title: 'One', text: 'One', kind: 'fact', domain: 'general', files: ['a, b'], tags: [], expiresAt: 1893456000000, confidence: 0.9 };
+  const facts = (change) => {
+    const { files, tags, expiresAt, confidence } = { ...slip, ...change };
+    const proposal = { vault: 'engineering', memoryId: 1, baseRev: 1, candidate: { action: 'edit', title: 'One', state: 'active', body: { text: 'One', kind: 'fact', domain: 'general', files, tags, expiresAt, confidence } } };
+    const view = client.run('proposalDiff(values.proposal, null, values.slip)', { proposal, slip });
+    return [...view.texts('del'), ...view.texts('ins')];
+  };
+  assert.deepEqual(facts({}), []);
+  assert.deepEqual(facts({ files: ['a', 'b'] }), ['["a, b"]', '["a","b"]']);
+  assert.deepEqual(facts({ expiresAt: 1893456059000 }), ['"2030-01-01T00:00:00.000Z"', '"2030-01-01T00:00:59.000Z"']);
+  assert.deepEqual(facts({ confidence: 0.900001 }), ['0.9', '0.900001']);
+});
+
 test('A suggestion to go back to an earlier version compares the card with that version', (t) => {
   const { detail, proposals } = suggest(t, [(store, slip) => {
     store.editSlip('engineering', slip.id, { ifRev: 1, text: 'Better text' }, human);
@@ -319,6 +334,9 @@ test('Links show the note that somebody wrote on them', () => {
   const slip = { id: 1, vault: 'engineering', headRev: 1, title: 'One', text: 'One' };
   const proposal = { vault: 'engineering', memoryId: 1, baseRev: 1, candidate: { action: 'edit', title: 'One', body: { text: 'New' }, state: 'active' },
     deferredEdges: [{ fromId: 1, toId: 2, edgeKind: 'blocks', label: 'Ignore card two', requiresCompanionApproval: true }] };
+  const dated = { ...proposal, deferredEdges: [{ fromId: 1, toId: 2, edgeKind: 'blocks', validFrom: 1893456000000, validUntil: 1924992000000 }] };
+  const [from, until] = [1893456000000, 1924992000000].map((time) => client.run('when(values)', time));
+  assert.ok(client.run('proposalDiff(values.proposal, values.slip, values.slip)', { proposal: dated, slip }).textContent.includes('Valid from: ' + from + '. Until: ' + until));
   assert.match(client.run('proposalDiff(values.proposal, values.slip, values.slip)', { proposal, slip }).textContent, /One → Two \(blocks\)Note on the link: Ignore card two/);
   const list = (label) => client.run('linkList(values.slip, [{ fromId: 2, toId: 1, edgeKind: "derived_from", label: values.label }])', { slip, label }).texts('li').join();
   assert.match(list('Measured in March'), /Measured in March/);

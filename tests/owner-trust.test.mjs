@@ -142,6 +142,32 @@ test('a label inside a suggestion or on a link does not settle a conflict', (t) 
   assert.equal(conflicts(store).length, 1);
 });
 
+test('a suggestion with a link has to be read again when the linked card changes', (t) => {
+  const { store } = openStores(t);
+  const theme = add(store, 'Use a violet theme', { pinned: true });
+  const region = add(store, 'Release in Europe');
+  const { proposal } = store.editSlip('engineering', theme.id, { ifRev: 1, text: 'Use a brown theme' }, agent);
+  store.attachDeferredProposalEdge('engineering', proposal.proposalId, { fromId: theme.id, toId: region.id, edgeKind: 'relates_to', label: 'see the region' }, agent);
+  const seen = () => store.listProposals({ ctx: human })[0].reviewFingerprint;
+  const before = seen();
+  store.editSlip('engineering', region.id, { ifRev: 1, tags: ['release'] }, agent);
+  assert.equal(seen(), before, 'a tag does not change what the card says');
+  store.editSlip('engineering', region.id, { ifRev: 2, text: 'Release in Asia' }, agent);
+  const accept = (ifReviewFingerprint) => store.decideProposal('engineering', proposal.proposalId, { outcome: 'accepted', ifReviewFingerprint }, human);
+  assert.throws(() => accept(before), { code: 'STALE_PROPOSAL_CONFLICT' });
+  assert.equal(accept(seen()).slip.text, 'Use a brown theme');
+});
+
+test('the card that the owner keeps is the successor, whatever replaced the other one before', (t) => {
+  const { store } = openStores(t);
+  const first = add(store, 'Deploy from the main branch');
+  store.supersedeSlip('engineering', first.id, { text: 'Deploy from the release branch' }, human);
+  store.undoSlip('engineering', first.id, { toRev: 1, ifRev: 2 }, human);
+  const chosen = add(store, 'Deploy from a tag');
+  store.applyHygieneFix({ action: 'supersede-duplicate', vault: 'engineering', slipId: chosen.id, duplicateId: first.id, slipRev: 1, duplicateRev: 3, ctx: human });
+  assert.equal(current(store, first.id).supersededBy, chosen.id);
+});
+
 test('the Studio server settles a pair and keeps one of two cards only as the owner saw them', async (t) => {
   const workspace = openStores(t);
   const { store, cleanups } = workspace;

@@ -2551,9 +2551,14 @@ export function createSlipdexStore(opts = {}) {
       validUntil: d.valid_until != null ? Number(d.valid_until) : null,
       requiresCompanionApproval: Boolean(d.req_proposal_b && d.req_proposal_a !== d.req_proposal_b),
     }));
+    // The owner also reads the cards at both ends of a link, so a change of one of them asks for a new look.
+    const linkedMeanings = canonicalAll.flatMap(({ fromId, toId }) => [fromId, toId]).map((id) => {
+      const slip = loadSlipById(db, '', '', id);
+      return slip && [slip.state, meaningOf(slip)];
+    });
     const fullReviewFp = crypto
       .createHash('sha256')
-      .update(JSON.stringify([propRow.proposal_id, Number(propRow.base_rev), String(propRow.candidate_json || ''), canonicalAll]), 'utf8')
+      .update(JSON.stringify([propRow.proposal_id, Number(propRow.base_rev), String(propRow.candidate_json || ''), canonicalAll, linkedMeanings]), 'utf8')
       .digest('hex')
       .slice(0, 24);
 
@@ -6957,6 +6962,8 @@ export function createSlipdexStore(opts = {}) {
         if (!dryRun) {
           editSlip(meta.name, duplicate.id, { ifRev: duplicate.headRev, state: 'superseded' }, ctx);
           linkSlips(meta.name, { fromId: keeper.id, toId: duplicate.id, edgeKind: 'supersedes' }, ctx);
+          // An older link may name an earlier successor. The one that the owner just chose counts.
+          db.prepare('UPDATE memories SET superseded_by = ? WHERE id = ?').run(keeper.id, duplicate.id);
         }
         return 1;
       };
