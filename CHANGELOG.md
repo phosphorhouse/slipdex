@@ -2,52 +2,50 @@
 
 All notable changes to Slipdex are documented in this file.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-22
 
-### Added
-- **Studio rebuilt around cards:** The first view lists all cards of every vault, newest first, next to one open card that answers whether it is still true, where it came from and whether agents use it. Review collects agent suggestions, contradictions, expired cards and lookalikes. "What agents see" shows the exact start-up summary and search answer. Map, personal details, vaults, sessions, import and export, and settings are under More. Former addresses (`#constellation`, `#slips`, `#hygiene`) still work.
-- **`GET /api/v1/cards` and `GET /api/v1/start-summary`:** A newest-first list over all readable vaults with filters, and the start-up summary of a project.
-- **"Both are right":** A pair of cards that only looks like a contradiction can be settled, and it does not come up again. Only a person can settle a pair, links and notes stay as they are, and the pair comes back when one of the cards says something else.
-- **`slipdex audit <file|folder>`:** Checks a rules file for secrets and weak entries.
-- **Recall fixture (`tests/fixtures`):** Loosely worded English and Turkish questions with expected answers.
+Slipdex now has a Studio that you can read like a stack of cards, a search that understands how people ask, and clearer borders: what is private stays private, and what you checked or pinned stays yours.
 
-### Changed
-- **Search understands loosely worded questions:** Word forms, Turkish endings and common synonyms match. Hits that share only some words are marked `"match": "partial"` and limited in number.
-- **Studio opens a large memory without waiting for the checks:** Cards appear first. With 2,000 cards the checks themselves take about 0.5 s instead of 3.5 s.
-- **The Studio client is split into files under `public/client/`.** There is still no build step and no runtime dependency.
-- **Pinned entries belong to the owner:** An agent that wants to change, archive, replace or restore a pinned entry creates a suggestion, as it already did for checked entries.
-- **Agents see their own project only:** Suggestions, audits, counts, packs and the start-up summary leave out other projects. `--vault project:<slug>` still opens one by name.
-- **An import without `--vault` puts each entry back where it belongs,** and is saved completely or not at all. A broken line in a backup stops the import. An agent only gets into its own project this way.
-- **A search inside a project folder covers that project,** as the access rules say. Before, `recall` and `context-pack` needed `--project`.
-- **Private vaults stay private in copies:** An export notes that an entry comes from a private vault. An import does not put it into an open one unless the owner chooses that vault.
-- **`compact`, `vault list`, `packs sync` and `doctor` leave other projects alone** when an agent runs them. Naming a project with `--vault` still works for `compact`.
-- **`supersede` keeps what you do not name:** Files, alternatives, tags, fix, rationale, pin and end date come over from the old entry.
-- **Review shows what a "yes" does:** Suggestions to archive, restore or replace a card say so, changed fields such as files, pin and end date are listed, and notes that come with a suggestion are visible. Similar cards are shown in full.
+### Before you update
+- **Private vaults only go into a JSONL backup.** Rule files, Claude and MCP memory and Obsidian notes are read by agents and other programs, so `slipdex export` no longer writes a private vault into them. Use `--format native-jsonl`.
+- **An agent only imports what is certainly open.** The entry and the vault must both be open, and the vault must already exist. Backups from earlier versions do not say whether an entry was private, so you have to import those yourself, in Studio or in your own terminal.
+- **A private project vault opens only by name.** `--project shop`, or working in the folder of `shop`, no longer opens it, even with an active lease. Use `--vault project:shop`.
+- **Agents see their own project.** Lists, suggestions, audits, clean-up and the start-up summary leave out other projects. `--vault project:<slug>` still opens an open one.
+
+### New
+- **A new Studio.** It starts with all your cards, newest first. An open card tells you whether it is still true, where it came from and whether agents use it. **Review** collects what needs your decision. **What agents see** shows the exact text an agent gets. Everything else is under **More**, and old links still work.
+- **"Both are right."** When two cards only look like a contradiction, you can say so. The pair comes back only if one of the cards changes.
+- **`slipdex audit <file|folder>`** checks a rules file for secrets and weak entries.
+- **For tools:** `GET /api/v1/cards` lists cards from all readable vaults, and `GET /api/v1/start-summary` returns the start-up summary of a project.
+
+### Better
+- **Search understands loose questions** in English and Turkish: word forms, endings and common synonyms. A hit that shares only some words is marked as partial, and a question without a subject returns nothing instead of random cards.
+- **Search looks into the project you are in,** without `--project`.
+- **Pinned cards are yours.** An agent that wants to change, archive, replace or restore one makes a suggestion, as it already did for checked cards.
+- **Review shows what a "yes" does,** with every field that would change.
+- **An import is saved completely or not at all,** and each card goes back into the vault it came from. A large import is about four times as fast.
+- **Replacing a card keeps what you do not mention:** files, tags, alternatives, fix, rationale, pin and end date.
+- **Studio opens a large memory at once.** With 2,000 cards, the checks behind it take about 0.5 s instead of 3.5 s.
 
 ### Fixed
-- Private notes stay in the private vault when an imported row also names a project.
-- End dates and trial marks survive export and import, in every format that can carry them. Rule files for agents leave out expired entries.
-- `handoff save --out` writes only `.md` and `.txt` files and replaces only an earlier handoff, and a failed save leaves the earlier handoff in place.
-- An entry that was replaced, restored and replaced again knows its successor.
-- An agent can no longer name a successor for a checked or pinned entry through a link.
+- Private notes stay in the private vault, also when an imported row names a project.
+- End dates, trial marks, checked and locked marks, and notes on links survive every export format that can hold them.
+- Expired cards no longer show up in search, memory packs, rule files and the start-up summary.
+- A card that was replaced, restored and replaced again knows its successor. An agent cannot name another one for a card that you checked or pinned.
+- An answer in Studio counts for the version that you saw. If the card changed since then, Studio loads it again.
+- Replacing a card in Studio is one step, so a failure cannot leave two active cards.
 - The Studio demo reads and writes only its own sample folder.
-- An answer in Studio counts for the version on the page. If the card changed since then, the page loads it again.
-- Studio replaces a card in one step, so a failure can no longer leave two active cards, and late answers no longer cover the card that is open now.
-- A question without a subject, such as "what did we decide", returns nothing instead of unrelated entries.
-- `--verified` searches all checked entries and not only the first matches.
-- A large import is about four times as fast.
-- Two processes can create the same vault at the same moment.
-- Checked and locked entries, link notes and link dates survive every export format that can carry them. A new export into the same Claude Memory folder removes notes that Slipdex wrote and that nobody changed since.
-- A word in a question matches word forms and not every word that starts the same: "soft" no longer finds "software", and Turkish nouns are found in every case.
-- Expired entries no longer appear in search, memory packs and the start-up summary.
-- The start-up summary shows newly pinned rules, the pack of the current project and the next step of the last handoff.
-- Audits, conflict checks and the suggestion inbox cover every readable vault, not only `engineering`.
-- A title that was made from the text follows a correction of the text.
-- Handoffs keep branch, summary, blockers and next steps.
-- Import of the older `brain.db` keeps project and state.
-- Import and export in Studio understand `~`, and a missing path gives a clear message.
-- Session files that name the tool or the title on each line are listed with them.
+- Handoffs keep branch, summary, blockers and next steps. `handoff save --out` writes only `.md` and `.txt` files and replaces only an earlier handoff.
+- A new Claude Memory export removes its own old notes and leaves the ones that somebody edited.
+- Audits and suggestions cover every readable vault, not only `engineering`.
+- Two processes can create the same vault at the same moment, and commands that only read no longer create files in an empty data folder.
+- Import of the older `brain.db` keeps project and state. Import and export in Studio understand `~`.
 - The JSON Canvas export contains the text of the cards.
+
+### Known limits
+- Exporting to the same Obsidian folder again leaves the notes of deleted cards there. Importing Obsidian or MCP files into the store they came from adds the cards a second time.
+- A new Cursor export can remove a rule file that Slipdex wrote, also after you edited it.
+- A few word forms are not matched yet, such as "cache" and "caching".
 
 ## [0.4.4] - 2026-12-09
 

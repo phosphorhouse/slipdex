@@ -39,7 +39,7 @@ Save something when it is verified and will matter in a later session. Skip secr
 | User schedule or role | `slipdex remember "<detail>" --domain profile` (waits for the user's consent) |
 
 1. **Domain:** Reuse one from the radar or `slipdex taxonomy`. Create a lowercase `kebab-case` domain only when none fits.
-2. **Project:** Add `--project <repo-slug>` for facts about one repository. Slip IDs are unique only within a vault, so pass `--vault project:<repo-slug>` when you show or edit one. Other projects stay out of lists and audits.
+2. **Project:** Add `--project <repo-slug>` for facts about one repository. Slip IDs are unique only within a vault, so pass `--vault project:<repo-slug>` when you show or edit one. Other projects stay out of lists and audits. A private vault opens only with `--vault <name>` and, if it is gated, a lease from the user.
 3. **Memory Language (`en` Default):** Save and search in English. Add 1-2 `--tags` in the user's language when it differs.
 
 ## Keep it correct

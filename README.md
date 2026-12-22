@@ -178,7 +178,7 @@ Default data root (override with `SLIPDEX_HOME` or `--data-dir`):
 | Vault / Scope | Store Kind | Access Mode | Default Agent Behavior |
 | :--- | :--- | :--- | :--- |
 | `engineering` | `text` | `read-write` (`open`) | Compiled into `packs/<domain>.md` and included in default `radar`, `taxonomy`, `recall`, and `context-pack`. |
-| `project:<slug>` | `text` | `read-write` (`open`) | Compiled into `packs/project--<slug>.md`; included when `--project <slug>` or repo `cwd` matches. Lists, audits, proposals and the start-up summary of an agent leave out other projects; `--vault project:<slug>` opens one by name. |
+| `project:<slug>` | `text` | `read-write` (`open`) | Compiled into `packs/project--<slug>.md`; included when `--project <slug>` or repo `cwd` matches. A project vault that is not open needs `--vault project:<slug>` as well as a lease if it is gated. Lists, audits, proposals and the start-up summary of an agent leave out other projects; `--vault project:<slug>` opens one by name. |
 | `<named-vault>` (e.g. `ops`, `trading`, `hobby`) | `text` | `on-demand` (`gated` / `encrypted`) | **Never** compiled to `packs/`; excluded from defaults until explicit `--vault` + active human lease. |
 | `personal-profile` | `profile` | `on-demand` | Raw DB blocked; agents receive only consented `Shared identity` JSON when `card_enabled = 1`. |
 | `sealed-journal` | `sealed` | `write-only` (`encrypted`) | Public-key append only; zero agent read surface, never exported to `packs/`, zero counts exposed. |
@@ -209,7 +209,7 @@ Default data root (override with `SLIPDEX_HOME` or `--data-dir`):
 | `slipdex request-access <vault>` / `slipdex lease list\|grant\|revoke` / `slipdex lock --all` | Request out-of-band OS approval, manage scoped temporary vault leases, or trigger immediate panic lock. |
 | `slipdex session start --off-the-record` | Enable zero-write off-the-record session latch. |
 | `slipdex sessions list\|show\|distill\|harvest` / `slipdex fork` | Browse local harness sessions, distill/harvest turns, or compile Turn `#N` Fork Capsules. |
-| `slipdex import` / `slipdex export` | Run 2-way sync across all 8 ecosystem adapters (`--dry-run` supported). Without `--vault` an import puts each entry back into the vault that the file names. An agent only gets into its own project this way, and entries from a private vault stay private. An import is saved completely or not at all. |
+| `slipdex import` / `slipdex export` | Run 2-way sync across all 8 ecosystem adapters (`--dry-run` supported). Without `--vault` an import puts each entry back into the vault that the file names. An import is saved completely or not at all. An agent can only import entries that are marked as open, into an open vault that already exists; the owner imports everything else in Studio or an interactive terminal. A private vault is only exported as `native-jsonl`. |
 | `slipdex ui` (alias `studio`) | Start or reuse hardened `127.0.0.1` Visual Studio (`--singleton`, `--idle-timeout`, `--demo`). |
 | `slipdex export-static <dir>` | Emit a static, CSP-clean studio bundle (`index.html`, `styles.css`, `app.js`, `i18n.js`, `client/`, `demo-data.js`) that also opens from a folder. |
 | `slipdex audit [file\|folder] [--fix\|--prompt]` / `slipdex audit-stale` / `slipdex doctor` | Run `BRAIN-001..009` hygiene checks (including tentative/expired decision overlaps), deterministic safe auto-fixes (`--fix`), copyable agent fix prompt (`--prompt`), pack-aware stale checks, and SQLite health checks. |
@@ -221,7 +221,7 @@ Default data root (override with `SLIPDEX_HOME` or `--data-dir`):
 
 ## Security Model (Honest Boundaries)
 
-Slipdex `v0.4.4` ships **Mode A (Single-User Multi-DB + Sealed Crypto)**:
+Slipdex `v0.5.0` ships **Mode A (Single-User Multi-DB + Sealed Crypto)**:
 
 - **Strict Vault & Canary Isolation:** Separate SQLite files, pre-query vault allowlists, redacted `BRAIN-001` SHA-256 secret fingerprints, and strict `sealed-journal` / `on-demand` / `share = 0` omission across CLI, `packs/`, radar, taxonomy, hooks, MCP, exports, stats, audits, and graphs.
 - **Encryption at Rest for Private Stores:** Unshared profile fields (`role`, `routine`, `email`, etc.) and `sealed-journal` payloads are encrypted at rest (`scrypt` + `X25519` + `ChaCha20-Poly1305`) and remain unreadable on disk while locked.
@@ -260,7 +260,7 @@ MIT. See [LICENSE](./LICENSE).
 
 ### Slipdex Nedir?
 
-Slipdex (`v0.4.4`), kodlama ajanları için yerel çalışan, çok kasalı (multi-vault) bir bellek, `< 5 ms` `read_file` bellek paketleri, çoklu bağlantı radarı, yazma anı çakışma algılama, sıkıştırma sonrası radar tazeleme, oturum hasadı ve sürüm izleme aracıdır. Harici npm bağımlılığı içermez; Node.js `>= 22.13` (`node:sqlite`) veya Bun `>= 1.1` (`bun:sqlite`) ile doğrudan çalışır.
+Slipdex (`v0.5.0`), kodlama ajanları için yerel çalışan, çok kasalı (multi-vault) bir bellek, `< 5 ms` `read_file` bellek paketleri, çoklu bağlantı radarı, yazma anı çakışma algılama, sıkıştırma sonrası radar tazeleme, oturum hasadı ve sürüm izleme aracıdır. Harici npm bağımlılığı içermez; Node.js `>= 22.13` (`node:sqlite`) veya Bun `>= 1.1` (`bun:sqlite`) ile doğrudan çalışır.
 
 Tek bir Markdown dosyasına tüm notları doldurmak zamanla bağlam kirliliğine, yanlışlıkla silinen kurallara ve kişisel bilgilerin kodlama istemlerine sızmasına yol açar. Slipdex her kapsamı ayrı `STRICT` SQLite WAL + FTS5 veritabanlarına bölerek ve açık kasaları otomatik olarak hızlı `.md` paketlerine derleyerek bu sorunu çözer.
 
@@ -307,6 +307,6 @@ Uygulama yine **Node.js `>= 22.13.0`** ister. Studio kendi penceresinde oturum a
 
 ### Güvenlik Sınırları (Mode A)
 
-`v0.4.4` sürümünde izolasyon ayrı SQLite dosyaları, yetki listeleri, şifreli `sealed-journal` / paylaşılmayan profil alanları (bunlar `packs/` klasörüne asla yazılmaz) ve sıkılaştırılmış `127.0.0.1` sunucu kontrolleriyle sağlanır. Aynı işletim sistemi kullanıcısı altında serbest kabuk çalıştıran bir süreç açık kasaları diskten doğrudan okuyabilir; işletim sistemi kullanıcı ayrımı (Mode B) `v1.0.0` sürümü için planlanmıştır.
+`v0.5.0` sürümünde izolasyon ayrı SQLite dosyaları, yetki listeleri, şifreli `sealed-journal` / paylaşılmayan profil alanları (bunlar `packs/` klasörüne asla yazılmaz) ve sıkılaştırılmış `127.0.0.1` sunucu kontrolleriyle sağlanır. Aynı işletim sistemi kullanıcısı altında serbest kabuk çalıştıran bir süreç açık kasaları diskten doğrudan okuyabilir; işletim sistemi kullanıcı ayrımı (Mode B) `v1.0.0` sürümü için planlanmıştır.
 
 </details>
