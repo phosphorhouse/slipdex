@@ -374,7 +374,7 @@ function makeCandidate(raw, file) {
   // Rows from the older `brain` tool name a project and a successor instead of a vault and a state.
   const supersededBy = value.supersededBy ?? value.superseded_by ?? null;
   return {
-    id: value.id, supersededBy, legacyRow: !Object.hasOwn(value, 'vault'),
+    id: value.id, supersededBy,
     exportKey:
       typeof value.exportKey === 'string' && value.exportKey.trim()
         ? value.exportKey.trim()
@@ -642,6 +642,14 @@ function resolveEdges(items, edges, root) {
   };
   const resolved = edges.map((edge) => ({ ...edge, from: endpoint(edge.from, edge), to: endpoint(edge.to, edge), kind: edgeKind(edge.kind) }));
   const pair = (from, to) => `${positions.get(from)}:${positions.get(to)}`;
+  // Links can also name earlier successors, so the entry itself decides which one is current. The store keeps the first that it gets.
+  const successors = new Map(items.filter((item) => item.supersededBy != null)
+    .map((item) => [item, endpoint(item.supersededBy, { file: item.file, vault: item.sourceVault })]));
+  const isCurrent = ({ from, to, kind }) => kind === 'supersedes' && from !== undefined && successors.get(to) === from;
+  const linked = new Set(resolved.filter(isCurrent).map(({ to }) => to));
+  for (const [item, successor] of successors) {
+    if (successor && !linked.has(item)) resolved.push({ from: successor, to: item, kind: 'supersedes' });
+  }
   const explicit = new Set(resolved.map(({ from, to }) => pair(from, to)));
   for (const item of items) {
     for (const link of item.links ?? []) {
@@ -651,7 +659,7 @@ function resolveEdges(items, edges, root) {
       if (to && !explicit.has(pair(item, to))) resolved.push({ from: item, to, kind });
     }
   }
-  return resolved;
+  return resolved.sort((a, b) => Number(isCurrent(b)) - Number(isCurrent(a)));
 }
 
 function originContext(ctx, origin) {
@@ -1006,12 +1014,6 @@ export function importExternal({
       }
       report.preview.push({ ...entry, vault: routedVault, action: result.action });
     });
-    for (const item of items) {
-      // One file may write the same id as a number and as text.
-      const successor = item.legacyRow && item.supersededBy != null
-        ? items.find((other) => other.legacyRow && other.file === item.file && other.id != null && String(other.id) === String(item.supersededBy)) : null;
-      if (successor) edges.push({ from: successor, to: item, kind: 'supersedes' });
-    }
     const importedEdges = new Set();
     for (const edge of resolveEdges(items, edges, root)) {
       const from = resolved.get(edge.from);

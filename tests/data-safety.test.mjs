@@ -234,6 +234,31 @@ test('a checked entry stays checked when the owner brings it back, in every form
   assert.equal(active(store).length, 1);
 });
 
+test('a restored entry points to the successor it had, not to an earlier one', (t) => {
+  const { folder, store } = openStore(t);
+  const file = path.join(folder, 'copy.jsonl');
+  const copy = () => exportExternal({ store, targetPath: file, format: 'native-jsonl', ctx: human });
+  const successorText = (target) => {
+    const [old] = target.listSlips({ state: 'superseded', ctx: human }).items;
+    return target.getSlip('engineering', old.supersededBy, human).slip.text;
+  };
+  const old = store.rememberSlip({ text: 'Deploy on Friday' }, human).slip;
+  store.supersedeSlip('engineering', old.id, { text: 'Deploy on Monday' }, human);
+  copy();
+  const olderCopy = openStore(t).store;
+  importFrom(olderCopy, file, 'native-jsonl');
+  assert.equal(successorText(olderCopy), 'Deploy on Monday');
+
+  store.undoSlip('engineering', old.id, { toRev: 1, ifRev: 2 }, human);
+  store.supersedeSlip('engineering', old.id, { text: 'Deploy on Tuesday' }, human);
+  copy();
+  const fresh = openStore(t).store;
+  assert.equal(importFrom(fresh, file, 'native-jsonl').edgesImported, 2, 'the earlier replacement stays in the history');
+  assert.equal(successorText(fresh), 'Deploy on Tuesday');
+  importFrom(olderCopy, file, 'native-jsonl');
+  assert.equal(successorText(olderCopy), 'Deploy on Tuesday', 'also when the store already knew the entry');
+});
+
 test('links stay inside their own file and vault when several files use the same ids', (t) => {
   const { folder } = openStore(t);
   const files = path.join(folder, 'files');

@@ -3785,7 +3785,8 @@ export function createSlipdexStore(opts = {}) {
                 const memUpdatedAt = canPreserveLocks
                   ? coerceTs(input.updatedAt, finalAppended.createdAt)
                   : now;
-                if (finalState === 'active') {
+                // A newer state from the file brings its own successor: the import links it right after this.
+                if (finalState === 'active' || !preserveNewerLocalHead) {
                   db.prepare(
                     'UPDATE memories SET head_rev = ?, active_hash = ?, superseded_by = NULL, updated_at = ? WHERE id = ?'
                   ).run(nextRevNum, nextActiveHash, memUpdatedAt, existingSlip.id);
