@@ -28,10 +28,9 @@ function reviewItems() {
   const seen = new Set(conflicts.map((pair) => pairKey(pair.vault, pair.a.id, pair.b.id)));
   for (const finding of findings) {
     const [ref, other] = findingRefs(finding);
-    if (!ref || !other || seen.has(pairKey(ref.vault, ref.id, other.id))) continue;
+    if (!ref || !other || !finding.pair || seen.has(pairKey(ref.vault, ref.id, other.id))) continue;
     seen.add(pairKey(ref.vault, ref.id, other.id));
-    const side = (item) => ({ id: item.id, title: titleByRef(item.vault, item.id), text: textByRef(item), headRev: cardByRef(item)?.headRev });
-    conflicts.push({ vault: ref.vault, a: side(ref), b: side(other), conflict: false });
+    conflicts.push({ vault: ref.vault, ...finding.pair, conflict: false });
   }
   const dormant = all(stale?.dormantEntries);
   const expired = dormant.filter((item) => item.expiredTtl);
@@ -139,11 +138,22 @@ const reviewRow = (title, detail, actions, meta) => el('article', { className: '
 ]);
 
 function conflictRow(pair) {
+  // Both answers name the versions on the page: a card that changed since then has to be read again.
+  const decide = async (answer) => {
+    try {
+      await answer();
+    } catch (error) {
+      if (error.status === 409) await refreshMemory();
+      throw error;
+    }
+  };
   const side = (item, other) => el('div', { className: 'conflict-side' }, [
-    el('h3', { text: titleOf(item) }), clean(item.text) !== clean(titleOf(item)) && text(item.text),
+    el('h3', { text: titleOf(item) }),
+    el('div', {}, textParts.filter(([key]) => clean(item[key]) && clean(item[key]) !== clean(titleOf(item)))
+      .map(([key, label]) => text((label ? t(label) + ': ' : '') + item[key]))),
     el('div', { className: 'actions' }, [
-      action(t('review.keepThis'), () => applyFix({ action: 'supersede-duplicate', vault: pair.vault, slipId: Number(item.id), duplicateId: Number(other.id) },
-        t('review.keptOne', { title: titleOf(item) })), { ariaLabel: t('review.keepThis') + ': ' + titleOf(item) }),
+      action(t('review.keepThis'), () => decide(() => applyFix({ action: 'supersede-duplicate', vault: pair.vault, slipId: Number(item.id), duplicateId: Number(other.id),
+        slipRev: item.headRev, duplicateRev: other.headRev }, t('review.keptOne', { title: titleOf(item) }))), { ariaLabel: t('review.keepThis') + ': ' + titleOf(item) }),
       openButton({ vault: pair.vault, id: item.id }),
     ]),
   ]);
@@ -152,14 +162,8 @@ function conflictRow(pair) {
     el('div', { className: 'conflict-sides' }, [side(pair.a, pair.b), side(pair.b, pair.a)]),
     action(t('review.bothRight'), async () => {
       requireWrite();
-      try {
-        // The versions are the ones on the page: a card that changed since then has to be read again.
-        if (mode === 'live') await api('/pairs/settle', 'POST', { vault: pair.vault, aId: Number(pair.a.id), bId: Number(pair.b.id), aRev: pair.a.headRev, bRev: pair.b.headRev });
-        else dropStaticPair(pair);
-      } catch (error) {
-        if (error.status === 409) await refreshMemory();
-        throw error;
-      }
+      if (mode === 'live') await decide(() => api('/pairs/settle', 'POST', { vault: pair.vault, aId: Number(pair.a.id), bId: Number(pair.b.id), aRev: pair.a.headRev, bRev: pair.b.headRev }));
+      else dropStaticPair(pair);
       await refreshMemory();
       renderReview();
       notify(t('review.settled'));

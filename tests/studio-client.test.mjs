@@ -255,7 +255,7 @@ test('A suggestion to replace a card shows the new card next to the old one', (t
   const [now, next] = view.all('section');
   assert.match(now.textContent, /Old title.*Old text/);
   assert.match(next.textContent, /The new cardNew title.*New text.*New fix/);
-  assert.doesNotMatch(next.textContent, /Old/);
+  assert.deepEqual(next.textContent.match(/Old \w+/g), ['Old option'], 'a part that the suggestion does not name is kept, and shown');
   assert.deepEqual(next.texts('.diff-add'), ['New title', 'New text', 'New fix']);
   assert.deepEqual(now.texts('.diff-remove').slice(0, 3), ['Old title', 'Old text', 'Old fix']);
   assert.match(view.texts('.notice').join(), /a new one takes its place/);
@@ -484,10 +484,12 @@ function recordingClient(reply, state) {
 }
 
 test('"Both are right" names the versions that the owner saw and creates no link', async () => {
-  const nodes = [{ id: 3, vault: 'engineering', title: 'Three', text: 'Same', headRev: 2 }, { id: 4, vault: 'engineering', title: 'Four', text: 'Same', headRev: 6 }];
+  const start = 'The same long beginning. '.repeat(10);
+  const pair = { a: { id: 3, title: 'Three', text: start + 'Port 3000.', headRev: 2 }, b: { id: 4, title: 'Four', text: start + 'Port 4000.', rationale: 'Port 3000 is taken', headRev: 6 } };
+  const nodes = [pair.a, pair.b].map((slip) => ({ ...slip, vault: 'engineering', text: undefined, textPreview: slip.text.slice(0, 180) }));
   const hygiene = {
     stale: { contradictionCandidates: [{ vault: 'project:shop', a: { id: 1, title: 'One', text: 'Use it', headRev: 5 }, b: { id: 2, title: 'Two', text: 'Avoid it', headRev: 7 } }] },
-    audit: { findings: [{ ruleId: 'BRAIN-005', source: 'engineering#3', message: 'Overlaps with engineering#4', severity: 'warning' }] },
+    audit: { findings: [{ ruleId: 'BRAIN-005', source: 'engineering#3', message: 'Overlaps with engineering#4', severity: 'warning', pair }] },
   };
   const open = (reply = () => {}) => {
     const client = recordingClient(reply, { hygiene, graph: { nodes, edges: [] } });
@@ -495,6 +497,7 @@ test('"Both are right" names the versions that the owner saw and creates no link
     return { ...client, pairs: client.byId('review').all('.conflict') };
   };
   const { sent, pairs, byId } = open();
+  assert.match(pairs[1].textContent, /Port 3000\..*Port 4000\..*Why: Port 3000 is taken/s, 'the difference is visible');
   await pairs[0].press('Both are right');
   await pairs[1].press('Both are right');
   assert.deepEqual(sent, [
@@ -502,14 +505,20 @@ test('"Both are right" names the versions that the owner saw and creates no link
     { target: '/api/v1/pairs/settle', body: { vault: 'engineering', aId: 3, bId: 4, aRev: 2, bRev: 6 } }]);
   assert.match(byId('toast').textContent, /will not come up again/);
 
-  let reloaded = false;
-  const changed = open((target) => {
-    if (target.endsWith('/pairs/settle')) return { status: 409, body: { detail: 'Card 1 changed' } };
-    if (target.endsWith('/hygiene')) reloaded = true;
-  });
-  await changed.pairs[0].press('Both are right');
-  assert.equal(changed.byId('toast').textContent, 'Card 1 changed');
-  assert.equal(reloaded, true, 'the pair is shown again as it is now');
+  for (const [button, address] of [['Both are right', '/pairs/settle'], ['Keep this one', '/hygiene/fix']]) {
+    let reloaded = false;
+    const changed = open((target) => {
+      if (target.endsWith(address)) return { status: 409, body: { detail: 'Card 1 changed' } };
+      if (target.endsWith('/hygiene')) reloaded = true;
+    });
+    await changed.pairs[0].press(button);
+    assert.equal(changed.byId('toast').textContent, 'Card 1 changed');
+    assert.equal(reloaded, true, 'the pair is shown again as it is now');
+  }
+  const kept = open();
+  await kept.pairs[0].press('Keep this one');
+  assert.deepEqual(kept.sent[0], { target: '/api/v1/hygiene/fix',
+    body: { action: 'supersede-duplicate', vault: 'project:shop', slipId: 1, duplicateId: 2, slipRev: 5, duplicateRev: 7 } });
 
   const demo = openClient({ state: { hygiene: structuredClone(hygiene), graph: { nodes, edges: [] } } });
   demo.run('active = "review"; renderReview()');

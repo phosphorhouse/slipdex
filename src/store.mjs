@@ -104,6 +104,11 @@ function meaningOf({ kind, title, text, fix, rationale, alternatives }) {
   return crypto.createHash('sha256').update(JSON.stringify([kind, title, text, fix, rationale, alternatives]), 'utf8').digest('hex');
 }
 
+/** One side of a pair that a person compares: everything that gives the entry its meaning, and its version. */
+function pairSide({ id, headRev, title, text, fix, rationale, alternatives }) {
+  return { id, headRev, title, text, fix, rationale, alternatives };
+}
+
 /** Pairs that a person judged compatible and that still say the same, as `smallerId:largerId`. */
 function settledPairs(db, slips) {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settled_pairs'").get()) return new Set();
@@ -6417,14 +6422,15 @@ export function createSlipdexStore(opts = {}) {
     };
   }
 
-  function runAudit({ target, vault, project, workspaceRoot, strict = false, ctx = {} } = {}) {
+  /** `withPairs` adds both entries in full to a finding about two similar entries. */
+  function runAudit({ target, vault, project, workspaceRoot, strict = false, withPairs = false, ctx = {} } = {}) {
     if (target) return auditMemoryFiles(target, { strict });
     const otr = isOffTheRecordActive(ctx);
     const actor = ctx.actor || 'agent';
     const findings = [];
     let totalSlipsAudited = 0;
 
-    function pushFinding(ruleId, severity, source, message, snippet, fix) {
+    function pushFinding(ruleId, severity, source, message, snippet, fix, pair) {
       findings.push({
         ruleId,
         severity,
@@ -6432,6 +6438,7 @@ export function createSlipdexStore(opts = {}) {
         message,
         snippet: redactSecrets(String(snippet || '')).slice(0, 140),
         fix,
+        ...(withPairs && pair && { pair }),
       });
     }
 
@@ -6597,7 +6604,8 @@ export function createSlipdexStore(opts = {}) {
                   `${v.name}#${group[i].id}`,
                   `Near-duplicate or directive conflict with ${v.name}#${group[j].id} (similarity=${sim.toFixed(2)})`,
                   group[i].title,
-                  `Supersede or merge ${v.name}#${group[i].id} and ${v.name}#${group[j].id}.`
+                  `Supersede or merge ${v.name}#${group[i].id} and ${v.name}#${group[j].id}.`,
+                  { a: pairSide(group[i]), b: pairSide(group[j]) }
                 );
               }
             }
@@ -7289,8 +7297,8 @@ export function createSlipdexStore(opts = {}) {
           contradictionCandidates.push({
             vault: v.name,
             reason: e.label || 'explicit-contradicts-edge',
-            a: { id: a.id, headRev: a.headRev, title: a.title, text: a.text },
-            b: { id: b.id, headRev: b.headRev, title: b.title, text: b.text },
+            a: pairSide(a),
+            b: pairSide(b),
           });
         }
 
@@ -7305,8 +7313,8 @@ export function createSlipdexStore(opts = {}) {
               contradictionCandidates.push({
                 vault: v.name,
                 reason: 'directive-polarity-conflict',
-                a: { id: slips[i].id, headRev: slips[i].headRev, title: slips[i].title, text: slips[i].text },
-                b: { id: slips[j].id, headRev: slips[j].headRev, title: slips[j].title, text: slips[j].text },
+                a: pairSide(slips[i]),
+                b: pairSide(slips[j]),
               });
             }
           }

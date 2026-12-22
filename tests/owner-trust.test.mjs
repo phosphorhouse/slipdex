@@ -165,6 +165,13 @@ test('the Studio server settles a pair and keeps one of two cards only as the ow
   });
 
   store.editSlip('engineering', right.id, { ifRev: 1, rationale: 'The history helps later' }, agent);
+  const shared = 'The release notes list every change that a person can notice, in the order of the pages. '.repeat(3);
+  const ids = ['Print them on A4.', 'Print them on A5.'].map((end) => add(store, shared + end, { fix: end }).id);
+  const { audit } = JSON.parse((await send('/api/v1/hygiene', { headers: { Cookie: cookie } })).text);
+  const alike = audit.findings.find(({ ruleId, source }) => ruleId === 'BRAIN-005' && source === 'engineering#' + ids[0]).pair;
+  assert.deepEqual([alike.a.text, alike.b.text, alike.a.fix, alike.b.headRev], [shared + 'Print them on A4.', shared + 'Print them on A5.', 'Print them on A4.', 1]);
+  assert.ok(store.runAudit({ ctx: agent }).findings.every((finding) => !finding.pair), 'agents get the short list');
+
   const fix = { action: 'supersede-duplicate', vault: 'engineering', slipId: left.id, duplicateId: right.id, slipRev: 1 };
   assert.equal((await post('/api/v1/hygiene/fix', { ...fix, duplicateRev: 1 })).status, 409);
   assert.equal(current(store, right.id).state, 'active');

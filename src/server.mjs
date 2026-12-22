@@ -614,7 +614,7 @@ function buildStaticDatasetSnapshot({ store, profileStore, sealedStore, customSe
     sessions,
     sessionTimelines,
     hygiene: {
-      audit: store.runAudit({ ctx: everyProjectCtx }),
+      audit: store.runAudit({ withPairs: true, ctx: everyProjectCtx }),
       stale: store.runAuditStale({ ctx: everyProjectCtx }),
       stats: publicStats,
       doctor: safeDoctor,
@@ -2087,7 +2087,7 @@ export async function startStudioServer({
         const vaultParam = parsedUrl.searchParams.get('vault');
         const vault = vaultParam ? normalizeVaultName(vaultParam) : undefined;
         sendJson(res, 200, {
-          audit: store.runAudit({ vault, ctx: humanCtx }),
+          audit: store.runAudit({ vault, withPairs: true, ctx: humanCtx }),
           stale: store.runAuditStale({ vault, ctx: humanCtx }),
           stats: store.getStats({ vault, ctx: humanCtx }),
           doctor: store.doctor(),
