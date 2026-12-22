@@ -518,6 +518,36 @@ test('"Both are right" names the versions that the owner saw and creates no link
   assert.equal(demo.run('graphData().edges.length'), 0);
 });
 
+test('An import leaves the vault to the file unless the owner picks one', async () => {
+  const source = { id: 'folder', format: 'native-jsonl', label: 'Backup', path: '~/backup.jsonl', recommendedVault: 'engineering' };
+  const preview = [{ vault: 'project:shop' }, { vault: 'project:shop' }, { vault: 'engineering' }];
+  let failure = null;
+  const client = recordingClient((target) => target.endsWith('/interop/import') ? failure || { body: { dryRun: true, imported: 3, deduplicated: 0, preview } } : null,
+    { discoveredSources: [source], vaults: [{ name: 'project:shop' }] });
+  const page = client.byId('transfer');
+  client.run('active = "transfer"; renderTransfer()');
+  await page.press('Preview');
+  assert.deepEqual(client.sent.pop().body, { sourcePath: '~/backup.jsonl', format: 'native-jsonl', dryRun: true });
+  assert.match(page.texts('.notice').join(), /By vault: shop \(2\), engineering \(1\)/);
+
+  const choices = () => page.control('vault').all('option').map((option) => option.attributes.value ?? option.value);
+  assert.deepEqual([choices(), page.control('vault').value], [['engineering', 'project:shop'], 'engineering'], 'an export needs a vault');
+  page.control('direction').value = 'import';
+  page.control('direction').listeners.change({ target: page.control('direction') });
+  assert.deepEqual([choices(), page.control('vault').value], [['', 'engineering', 'project:shop'], '']);
+  await page.submit();
+  assert.equal('vault' in client.sent.pop().body, false);
+  assert.equal(page.control('vault').value, '', 'the choice stays after the preview');
+  page.control('vault').value = 'project:shop';
+  await page.submit();
+  assert.equal(client.sent.pop().body.vault, 'project:shop');
+
+  failure = { status: 422, body: { detail: 'Entry 7 has no text' } };
+  await page.press('Import');
+  assert.match(page.texts('.form-error').join(), /Nothing was imported\. Entry 7 has no text/);
+  assert.equal(client.run('reportVaults({ preview: [{ vault: "engineering" }] })'), '');
+});
+
 test('Review says what an agent wants to do with a card', () => {
   const node = { id: 1, vault: 'engineering', title: 'One', state: 'active' };
   const wants = (candidate, extra) => {
