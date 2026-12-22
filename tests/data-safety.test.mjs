@@ -281,3 +281,19 @@ test('links stay inside their own file and vault when several files use the same
     }
   }
 });
+
+test('a link keeps its note and its dates in every format that has links', (t) => {
+  const { folder, store } = openStore(t);
+  for (const text of ['Backup retention policy', 'Rainbow deployment flags', 'Violet theme on the start page']) store.rememberSlip({ text }, human);
+  store.linkSlips('engineering', { fromId: 1, toId: 2, edgeKind: 'blocks', label: 'since the audit', validFrom: 111_111, validUntil: 222_222 }, human);
+  store.linkSlips('engineering', { fromId: 2, toId: 3, edgeKind: 'relates_to', validFrom: 333_333 }, human);
+  for (const format of ['native-jsonl', 'mcp-memory', 'obsidian']) {
+    const out = path.join(folder, format);
+    exportExternal({ store, targetPath: out, format, ctx: human });
+    const target = openStore(t).store;
+    importFrom(target, out, format);
+    const [first] = active(target).filter(({ text }) => text.startsWith('Rainbow'));
+    const links = target.getSlip('engineering', first.id, human).edges.map((edge) => [edge.edgeKind, edge.label, edge.validFrom, edge.validUntil]).sort();
+    assert.deepEqual(links, [['blocks', 'since the audit', 111_111, 222_222], ['relates_to', null, 333_333, null]], format);
+  }
+});

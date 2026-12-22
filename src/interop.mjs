@@ -499,7 +499,10 @@ function addCanvas(raw, file, state) {
   for (const edge of canvas.edges) {
     const from = nodes.get(edge?.fromNode);
     const to = nodes.get(edge?.toNode);
-    if (from && to) state.edges.push({ from, to, kind: edge.label, label: edge.label });
+    if (!from || !to) continue;
+    // The visible label of a Slipdex link is its kind. Somebody who writes another text there wants that text.
+    const { label, validFrom, validUntil } = object(edge.slipdex) && VALID_EDGE_KINDS.includes(edge.label) ? edge.slipdex : { label: edge.label };
+    state.edges.push({ from, to, kind: edge.label, label, validFrom, validUntil });
   }
 }
 
@@ -1137,6 +1140,9 @@ function portableDetails(slip, vault) {
   };
 }
 
+/** What a link says besides its two entries and its kind. */
+const linkDetails = ({ label, validFrom, validUntil }) => ({ label, validFrom, validUntil });
+
 function body(slip) {
   return [
     String(slip.text ?? '').trim(),
@@ -1257,7 +1263,7 @@ function obsidianFiles(slips, edges, vault, profile) {
     nodes: [...boxes, ...cards],
     edges: edges.map((edge, index) => ({
       id: `edge-${index + 1}`, fromNode: `slip-${edge.fromId}`, toNode: `slip-${edge.toId}`,
-      toEnd: 'arrow', label: edge.edgeKind,
+      toEnd: 'arrow', label: edge.edgeKind, slipdex: linkDetails(edge),
     })),
   }, null, 2) + '\n');
   return files;
@@ -1355,8 +1361,8 @@ function mcpGraph(slips, edges, vault, profile, filename) {
     },
   }));
   const names = new Map(slips.map((slip, index) => [String(slip.id), entities[index].name]));
-  const relations = edges.map(({ fromId, toId, edgeKind, label }) => ({
-    type: 'relation', from: names.get(String(fromId)), to: names.get(String(toId)), relationType: edgeKind, label,
+  const relations = edges.map((edge) => ({
+    type: 'relation', from: names.get(String(edge.fromId)), to: names.get(String(edge.toId)), relationType: edge.edgeKind, ...linkDetails(edge),
   }));
   if (profile) entities.push({ type: 'entity', name: 'slipdex-shared-profile', entityType: 'shared-profile', observations: [JSON.stringify(profile)] });
   return filename.toLowerCase().endsWith('.json')
