@@ -30,7 +30,7 @@ function reviewItems() {
     const [ref, other] = findingRefs(finding);
     if (!ref || !other || seen.has(pairKey(ref.vault, ref.id, other.id))) continue;
     seen.add(pairKey(ref.vault, ref.id, other.id));
-    const side = (item) => ({ id: item.id, title: titleByRef(item.vault, item.id), text: textByRef(item) });
+    const side = (item) => ({ id: item.id, title: titleByRef(item.vault, item.id), text: textByRef(item), headRev: cardByRef(item)?.headRev });
     conflicts.push({ vault: ref.vault, a: side(ref), b: side(other), conflict: false });
   }
   const dormant = all(stale?.dormantEntries);
@@ -152,12 +152,15 @@ function conflictRow(pair) {
     el('div', { className: 'conflict-sides' }, [side(pair.a, pair.b), side(pair.b, pair.a)]),
     action(t('review.bothRight'), async () => {
       requireWrite();
-      // The label is the one the server looks for (BOTH_RIGHT_LABEL in store.mjs).
-      await saveEdge({ vault: pair.vault, fromId: Number(pair.a.id), toId: Number(pair.b.id), edgeKind: 'relates_to', label: 'both are right' });
-      if (mode === 'static') {
-        dropStaticPair(pair);
-        buildNav();
+      try {
+        // The versions are the ones on the page: a card that changed since then has to be read again.
+        if (mode === 'live') await api('/pairs/settle', 'POST', { vault: pair.vault, aId: Number(pair.a.id), bId: Number(pair.b.id), aRev: pair.a.headRev, bRev: pair.b.headRev });
+        else dropStaticPair(pair);
+      } catch (error) {
+        if (error.status === 409) await refreshMemory();
+        throw error;
       }
+      await refreshMemory();
       renderReview();
       notify(t('review.settled'));
     }, { className: 'quiet' }),

@@ -473,6 +473,51 @@ test('An error of a search or session that the owner has left behind stays silen
   assert.equal(sessions.run('timeline.sessionId'), 'two');
 });
 
+/** A live client that records what it sends. `reply(address, body)` may answer; the overview lists are empty by default. */
+function recordingClient(reply, state) {
+  const sent = [];
+  const client = openClient({ mode: 'live', state, fetch(target, body, method) {
+    if (method !== 'GET') sent.push({ target, body });
+    return reply(target, body) || { body: { nodes: [], edges: [], proposals: [], vaults: [], items: [] } };
+  } });
+  return { ...client, sent };
+}
+
+test('"Both are right" names the versions that the owner saw and creates no link', async () => {
+  const nodes = [{ id: 3, vault: 'engineering', title: 'Three', text: 'Same', headRev: 2 }, { id: 4, vault: 'engineering', title: 'Four', text: 'Same', headRev: 6 }];
+  const hygiene = {
+    stale: { contradictionCandidates: [{ vault: 'project:shop', a: { id: 1, title: 'One', text: 'Use it', headRev: 5 }, b: { id: 2, title: 'Two', text: 'Avoid it', headRev: 7 } }] },
+    audit: { findings: [{ ruleId: 'BRAIN-005', source: 'engineering#3', message: 'Overlaps with engineering#4', severity: 'warning' }] },
+  };
+  const open = (reply = () => {}) => {
+    const client = recordingClient(reply, { hygiene, graph: { nodes, edges: [] } });
+    client.run('active = "review"; renderReview()');
+    return { ...client, pairs: client.byId('review').all('.conflict') };
+  };
+  const { sent, pairs, byId } = open();
+  await pairs[0].press('Both are right');
+  await pairs[1].press('Both are right');
+  assert.deepEqual(sent, [
+    { target: '/api/v1/pairs/settle', body: { vault: 'project:shop', aId: 1, bId: 2, aRev: 5, bRev: 7 } },
+    { target: '/api/v1/pairs/settle', body: { vault: 'engineering', aId: 3, bId: 4, aRev: 2, bRev: 6 } }]);
+  assert.match(byId('toast').textContent, /will not come up again/);
+
+  let reloaded = false;
+  const changed = open((target) => {
+    if (target.endsWith('/pairs/settle')) return { status: 409, body: { detail: 'Card 1 changed' } };
+    if (target.endsWith('/hygiene')) reloaded = true;
+  });
+  await changed.pairs[0].press('Both are right');
+  assert.equal(changed.byId('toast').textContent, 'Card 1 changed');
+  assert.equal(reloaded, true, 'the pair is shown again as it is now');
+
+  const demo = openClient({ state: { hygiene: structuredClone(hygiene), graph: { nodes, edges: [] } } });
+  demo.run('active = "review"; renderReview()');
+  await demo.byId('review').all('.conflict')[0].press('Both are right');
+  assert.equal(demo.byId('review').all('.conflict').length, 1);
+  assert.equal(demo.run('graphData().edges.length'), 0);
+});
+
 test('Review says what an agent wants to do with a card', () => {
   const node = { id: 1, vault: 'engineering', title: 'One', state: 'active' };
   const wants = (candidate, extra) => {
