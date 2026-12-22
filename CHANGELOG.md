@@ -17,14 +17,16 @@ All notable changes to Slipdex are documented in this file.
 - **The Studio client is split into files under `public/client/`.** There is still no build step and no runtime dependency.
 - **Pinned entries belong to the owner:** An agent that wants to change, archive, replace or restore a pinned entry creates a suggestion, as it already did for checked entries.
 - **Agents see their own project only:** Suggestions, audits, counts, packs and the start-up summary leave out other projects. `--vault project:<slug>` still opens one by name.
-- **An import without `--vault` puts each entry back where it belongs,** and is saved completely or not at all.
+- **An import without `--vault` puts each entry back where it belongs,** and is saved completely or not at all. A broken line in a backup stops the import. An agent only gets into its own project this way.
+- **Private vaults stay private in copies:** An export notes that an entry comes from a private vault. An import does not put it into an open one unless the owner chooses that vault.
+- **`compact`, `vault list`, `packs sync` and `doctor` leave other projects alone** when an agent runs them. Naming a project with `--vault` still works for `compact`.
 - **`supersede` keeps what you do not name:** Files, alternatives, tags, fix, rationale, pin and end date come over from the old entry.
 - **Review shows what a "yes" does:** Suggestions to archive, restore or replace a card say so, changed fields such as files, pin and end date are listed, and notes that come with a suggestion are visible. Similar cards are shown in full.
 
 ### Fixed
 - Private notes stay in the private vault when an imported row also names a project.
 - End dates and trial marks survive export and import, in every format that can carry them. Rule files for agents leave out expired entries.
-- `handoff save --out` writes only `.md` and `.txt` files, and a failed save leaves the earlier handoff in place.
+- `handoff save --out` writes only `.md` and `.txt` files and replaces only an earlier handoff, and a failed save leaves the earlier handoff in place.
 - An entry that was replaced, restored and replaced again knows its successor.
 - An agent can no longer name a successor for a checked or pinned entry through a link.
 - The Studio demo reads and writes only its own sample folder.

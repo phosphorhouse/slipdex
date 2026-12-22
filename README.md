@@ -209,7 +209,7 @@ Default data root (override with `SLIPDEX_HOME` or `--data-dir`):
 | `slipdex request-access <vault>` / `slipdex lease list\|grant\|revoke` / `slipdex lock --all` | Request out-of-band OS approval, manage scoped temporary vault leases, or trigger immediate panic lock. |
 | `slipdex session start --off-the-record` | Enable zero-write off-the-record session latch. |
 | `slipdex sessions list\|show\|distill\|harvest` / `slipdex fork` | Browse local harness sessions, distill/harvest turns, or compile Turn `#N` Fork Capsules. |
-| `slipdex import` / `slipdex export` | Run 2-way sync across all 8 ecosystem adapters (`--dry-run` supported). Without `--vault` an import puts each entry back into the vault that the file names. An import is saved completely or not at all. |
+| `slipdex import` / `slipdex export` | Run 2-way sync across all 8 ecosystem adapters (`--dry-run` supported). Without `--vault` an import puts each entry back into the vault that the file names. An agent only gets into its own project this way, and entries from a private vault stay private. An import is saved completely or not at all. |
 | `slipdex ui` (alias `studio`) | Start or reuse hardened `127.0.0.1` Visual Studio (`--singleton`, `--idle-timeout`, `--demo`). |
 | `slipdex export-static <dir>` | Emit a static, CSP-clean studio bundle (`index.html`, `styles.css`, `app.js`, `i18n.js`, `client/`, `demo-data.js`) that also opens from a folder. |
 | `slipdex audit [file\|folder] [--fix\|--prompt]` / `slipdex audit-stale` / `slipdex doctor` | Run `BRAIN-001..009` hygiene checks (including tentative/expired decision overlaps), deterministic safe auto-fixes (`--fix`), copyable agent fix prompt (`--prompt`), pack-aware stale checks, and SQLite health checks. |

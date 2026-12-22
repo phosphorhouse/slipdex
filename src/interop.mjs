@@ -741,7 +741,7 @@ function vaultForItem(item, { chosenVault, vaults, ctx }) {
   const isPrivate = item.gated || Boolean(source && !isOpenVault(source));
   const target = vaults.get(vault);
   if (isPrivate && target && isOpenVault(target) && (byAgent || !chosenVault)) {
-    throw denied(`The entry comes from a private vault, but "${vault}" is open to agents. ${byAgent ? 'Only the owner can decide that' : 'Choose a vault with --vault'}`);
+    throw denied(`The entry comes from a private vault, but "${vault}" is open to agents. ${byAgent ? 'Only the owner can decide that' : 'Choose a vault for this import (--vault)'}`);
   }
   // From `engineering` the classifier moves private content on to the private vault. The owner's own backup is
   // put back as it was, but a file can say anything, so its word is not enough when an agent imports it.
