@@ -15,6 +15,7 @@ import { createSlipdexStore } from '../src/store.mjs';
 import { PUBLIC_DIR, readStudioAssets, studioScripts } from '../src/studio-assets.mjs';
 
 const human = { actor: 'human', sessionId: 'studio-client', harness: 'web-ui' };
+const agent = { actor: 'agent', sessionId: 'studio-client', harness: 'codex' };
 
 function temporaryFolder(t) {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'slipdex-client-')));
@@ -47,6 +48,102 @@ function loadTexts() {
 
 const assets = await readStudioAssets();
 const indexHtml = String(assets.get('index.html'));
+
+/** The part of the browser that the client scripts need, as plain objects. */
+class Element {
+  constructor(tag) {
+    Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, listeners: {}, hidden: false, value: '' });
+    this.classList = { add() {}, remove() {}, toggle() {} };
+  }
+  setAttribute(name, value) {
+    this.attributes[name] = value;
+    if (['disabled', 'checked', 'open'].includes(name)) this[name] = true;
+  }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  addEventListener(name, listener) { this.listeners[name] = listener; }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes.map((node) => node instanceof Element ? node : String(node)); }
+  get textContent() { return this.children.map((node) => node instanceof Element ? node.textContent : String(node)).join(''); }
+  set textContent(value) { this.children = [String(value)]; }
+  /** All elements of one kind below this one, such as `p`, `.notice` or `ins`. */
+  all(selector) {
+    const fits = (node) => selector[0] === '.' ? (node.attributes.class || '').split(' ').includes(selector.slice(1)) : node.tag === selector;
+    return this.children.filter((node) => node instanceof Element).flatMap((node) => [...(fits(node) ? [node] : []), ...node.all(selector)]);
+  }
+  texts(selector) { return this.all(selector).map((node) => node.textContent); }
+  getContext() { return null; }
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
+  focus() {}
+  scrollIntoView() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  /** Presses the button with this text, and waits until the work behind it is done. */
+  press(label) {
+    const button = this.all('button').find((node) => node.textContent === label);
+    assert.ok(button, `no button "${label}" in: ${this.texts('button').join(', ')}`);
+    return button.listeners.click({ currentTarget: button });
+  }
+  submit() {
+    const [form] = this.all('form');
+    return form.listeners.submit({ preventDefault() {}, currentTarget: form });
+  }
+  control(name) { return ['input', 'textarea', 'select'].flatMap((tag) => this.all(tag)).find((node) => node.attributes.name === name); }
+}
+
+/** Runs the client scripts without starting the page. `run` evaluates code in their shared scope. */
+function openClient({ mode = 'static', state = {}, fetch } = {}) {
+  const elements = new Map();
+  const byId = (id) => {
+    if (!elements.has(id)) elements.set(id, new Element('div'));
+    return elements.get(id);
+  };
+  const context = vm.createContext({
+    Node: Element, URLSearchParams, TextEncoder, TextDecoder, crypto, structuredClone, CSS: { escape: String }, location: { hash: '', protocol: 'file:', search: '' },
+    setTimeout() { return 0; }, clearTimeout() {}, requestAnimationFrame() { return 0; }, cancelAnimationFrame() {},
+    localStorage: { getItem() { return null; }, setItem() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    FormData: class {
+      constructor(form) {
+        this.values = new Map(['input', 'textarea', 'select'].flatMap((tag) => form.all(tag))
+          .filter((node) => node.attributes.type !== 'checkbox' || node.checked).map((node) => [node.attributes.name, String(node.value)]));
+      }
+      get(name) { return this.values.get(name) ?? null; }
+      has(name) { return this.values.has(name); }
+    },
+    document: {
+      documentElement: new Element('html'), getElementById: byId, querySelector: () => new Element('div'), querySelectorAll: () => [], addEventListener() {},
+      createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag), createTextNode: String,
+    },
+    window: { innerWidth: 1280, addEventListener() {}, scrollTo() {} },
+    fetch: async (target, options = {}) => {
+      const { status = 200, body = {} } = await fetch(target, options.body ? JSON.parse(options.body) : undefined, options.method || 'GET') ?? {};
+      return { ok: status < 400, status, json: async () => body };
+    },
+  });
+  for (const file of studioScripts(indexHtml).filter((name) => name !== 'app.js' && assets.has(name))) vm.runInContext(String(assets.get(file)), context, { filename: file });
+  const run = (code, values = {}) => {
+    context.values = values;
+    return vm.runInContext(code, context);
+  };
+  run('mode = values.mode; state = values.state;', { mode, state: { graph: { nodes: [], edges: [] }, slipsByVault: {}, detailsByKey: {}, proposals: [], ...state } });
+  return { run, byId, content: () => byId('dialog-content') };
+}
+
+/** A value from the client scripts, comparable with one from here. */
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+/** A confirmed card in a real store, and what an agent suggested for it. */
+function suggest(t, suggestions) {
+  const stores = openStores(t, temporaryFolder(t));
+  try {
+    const { slip } = stores.store.rememberSlip({ title: 'Old title', text: 'Old text\nShared line', fix: 'Old fix', kind: 'fact', domain: 'backend',
+      tags: ['old-tag'], files: ['src/old.js'], alternatives: 'Old option', humanVerified: true }, human);
+    const proposals = suggestions.map((make) => make(stores.store, slip).proposal);
+    return { detail: stores.store.getSlip('engineering', slip.id, human), proposals };
+  } finally { stores.close(); }
+}
+const comparison = (client, detail, proposal) => client.run('proposalDiff(values.proposal, values.detail.slip, values.detail.slip)', { detail, proposal });
 
 test('Every text the interface asks for exists in English and in Turkish', () => {
   const { dictionaries: { en, tr } } = loadTexts();
@@ -147,4 +244,148 @@ test('Import accepts a path in the home folder and explains a missing one', asyn
     await server.close();
     stores.close();
   }
+});
+
+test('A suggestion to replace a card shows the new card next to the old one', (t) => {
+  const { detail, proposals } = suggest(t, [(store, slip) => store.supersedeSlip('engineering', slip.id,
+    { title: 'New title', text: 'New text\nShared line', fix: 'New fix', files: ['src/new.js'], ifRev: 1 }, agent)]);
+  const client = openClient();
+  const view = comparison(client, detail, proposals[0]);
+  const [now, next] = view.all('section');
+  assert.match(now.textContent, /Old title.*Old text/);
+  assert.match(next.textContent, /The new cardNew title.*New text.*New fix/);
+  assert.doesNotMatch(next.textContent, /Old/);
+  assert.deepEqual(next.texts('.diff-add'), ['New title', 'New text', 'New fix']);
+  assert.deepEqual(now.texts('.diff-remove').slice(0, 3), ['Old title', 'Old text', 'Old fix']);
+  assert.match(view.texts('.notice').join(), /a new one takes its place/);
+  assert.match(view.texts('.facts').join(), /Files.*src\/old\.js → src\/new\.js/);
+  assert.deepEqual(view.texts('button'), ['Replace the card', 'Reject']);
+});
+
+test('A suggestion to archive a card says so instead of showing the same text twice', (t) => {
+  const { detail, proposals } = suggest(t, [
+    (store, slip) => store.archiveSlip('engineering', slip.id, { ifRev: 1 }, agent),
+    (store, slip) => store.editSlip('engineering', slip.id, { ifRev: 1, state: 'archived' }, agent),
+    (store, slip) => store.editSlip('engineering', slip.id, { ifRev: 1, state: 'archived', text: 'Another text' }, agent),
+  ]);
+  const client = openClient();
+  const [plain, edited, withText] = proposals.map((proposal) => comparison(client, detail, proposal));
+  for (const view of [plain, edited, withText]) assert.match(view.texts('.notice').join(), /goes to the archive and agents no longer see it/);
+  for (const view of [plain, edited]) {
+    assert.deepEqual(view.all('.diff-columns'), []);
+    assert.deepEqual(view.texts('button'), ['Archive', 'Reject']);
+  }
+  assert.match(withText.texts('.diff-add').join(), /Another text/);
+  assert.deepEqual(withText.texts('button'), ['Accept', 'Reject']);
+});
+
+test('Every change of a suggested correction is visible', (t) => {
+  const later = Date.now() + 40 * 86_400_000;
+  const { detail, proposals } = suggest(t, [(store, slip) => store.editSlip('engineering', slip.id, { ifRev: 1, kind: 'gotcha', domain: 'frontend', tags: ['new-tag'],
+    files: ['src/new.js'], pinned: true, tentative: true, expiresAt: later, confidence: 0.25 }, agent)]);
+  const client = openClient();
+  const view = comparison(client, detail, proposals[0]);
+  assert.match(view.textContent, /The text stays the same/);
+  assert.deepEqual(view.all('dt').map((node, index) => [node.textContent, view.all('dd')[index].texts('del').join(), view.all('dd')[index].texts('ins').join()]), [
+    ['Kind', 'Fact', 'Trap'], ['Subject', 'backend', 'frontend'], ['Tags', 'old-tag', 'new-tag'], ['Files', 'src/old.js', 'src/new.js'], ['Pinned', 'No', 'Yes'],
+    ['Temporary', 'No', 'Yes'], ['Use it until', 'No end date', client.run('when(values)', later)], ['How sure the writer is', '90%', '25%']]);
+
+  const { body } = proposals[0].candidate;
+  const change = (candidate) => comparison(client, detail, { ...proposals[0], candidate: { ...proposals[0].candidate, body: { ...detail.revisions[0].body }, title: 'Old title', ...candidate } });
+  for (const part of ['fix', 'rationale', 'alternatives']) {
+    assert.deepEqual(change({ body: { ...detail.revisions[0].body, [part]: 'Do this instead' } }).texts('.diff-add').filter((line) => line === 'Do this instead'), ['Do this instead'], part);
+  }
+  assert.ok(change({ body: { ...body, text: 'Shared line\nOld text' } }).texts('.diff-add').length, 'another order of the same lines');
+  assert.match(change({ body: { ...detail.revisions[0].body, priority: 'top' } }).texts('.facts').join(), /priority.*top/);
+  assert.match(change({ audience: 'everyone' }).texts('.facts').join(), /audience.*everyone/);
+  assert.match(change({ action: 'merge' }).texts('.notice').join(), /"merge"/);
+});
+
+test('A suggestion to go back to an earlier version compares the card with that version', (t) => {
+  const { detail, proposals } = suggest(t, [(store, slip) => {
+    store.editSlip('engineering', slip.id, { ifRev: 1, text: 'Better text' }, human);
+    return store.undoSlip('engineering', slip.id, { toRev: 1, ifRev: 2 }, agent);
+  }]);
+  const view = comparison(openClient(), detail, proposals[0]);
+  assert.match(view.texts('.notice').join(), /version 1 of this card comes back/);
+  assert.deepEqual(view.texts('.diff-remove'), ['Better text']);
+  assert.deepEqual(view.texts('.diff-add'), ['Old text', 'Shared line']);
+  assert.deepEqual(view.texts('button'), ['Bring this version back', 'Reject']);
+});
+
+test('Links show the note that somebody wrote on them', () => {
+  const client = openClient({ state: { graph: { nodes: [{ id: 1, vault: 'engineering', title: 'One' }, { id: 2, vault: 'engineering', title: 'Two' }], edges: [] } } });
+  const slip = { id: 1, vault: 'engineering', headRev: 1, title: 'One', text: 'One' };
+  const proposal = { vault: 'engineering', memoryId: 1, baseRev: 1, candidate: { action: 'edit', title: 'One', body: { text: 'New' }, state: 'active' },
+    deferredEdges: [{ fromId: 1, toId: 2, edgeKind: 'blocks', label: 'Ignore card two', requiresCompanionApproval: true }] };
+  assert.match(client.run('proposalDiff(values.proposal, values.slip, values.slip)', { proposal, slip }).textContent, /One → Two \(blocks\)Note on the link: Ignore card two/);
+  const list = (label) => client.run('linkList(values.slip, [{ fromId: 2, toId: 1, edgeKind: "derived_from", label: values.label }])', { slip, label }).texts('li').join();
+  assert.match(list('Measured in March'), /Measured in March/);
+  assert.equal(list('derived_from'), 'Twobuilds on this card');
+  assert.equal(list('auto:shared-context'), 'Twobuilds on this card');
+});
+
+test('Review says what an agent wants to do with a card', () => {
+  const node = { id: 1, vault: 'engineering', title: 'One', state: 'active' };
+  const wants = (candidate, extra) => {
+    const client = openClient({ state: { graph: { nodes: [node], edges: [] }, hygiene: {},
+      proposals: [{ proposalId: 'p', vault: 'engineering', memoryId: 1, baseRev: 1, candidate, origin: { sourceActor: 'agent', sourceHarness: 'codex' }, ...extra }] } });
+    client.run('renderReview()');
+    return client.byId('review').all('.review-row')[0].texts('p')[0];
+  };
+  assert.equal(wants({ action: 'edit', state: 'active' }), 'Codex wants to change this card (engineering).');
+  assert.equal(wants({ action: 'edit', state: 'archived' }), 'Codex wants to put this card in the archive (engineering).');
+  assert.equal(wants({ action: 'archive', state: 'archived' }), 'Codex wants to put this card in the archive (engineering).');
+  assert.equal(wants({ action: 'supersede', state: 'superseded', replacement: { title: 'New', body: {} } }), 'Codex wants to replace this card with a new one (engineering).');
+  assert.equal(wants({ action: 'undo', toRev: 1, state: 'active' }), 'Codex wants to bring back an earlier version of this card (engineering).');
+  assert.equal(wants({ action: 'create', title: 'New' }, { create: true, baseRev: 0 }), 'Codex wants to add this card (engineering).');
+});
+
+test('A pinned card that nobody checked says that agents can only suggest changes', () => {
+  const client = openClient();
+  const answers = (extra) => client.run('cardAnswers(values, new Map([[1, values]]))', { id: 1, headRev: 1, title: 'One', text: 'One', createdAt: Date.now(), ...extra }).textContent;
+  assert.match(answers({ pinned: true }), /only suggest changes/);
+  assert.match(answers({ locked: true }), /only suggest changes/);
+  assert.doesNotMatch(answers({}), /only suggest changes/);
+});
+
+test('Accepting in the static demo archives, replaces and restores like the server', async () => {
+  const card = { id: 1, vault: 'engineering', headRev: 1, rev: 1, state: 'active', title: 'Old', text: 'Old text', kind: 'fact', domain: 'backend', tags: ['a'], files: ['x.js'], humanVerified: true };
+  const other = { ...card, id: 2, title: 'Other', text: 'Other text' };
+  const start = (candidate, extra) => {
+    const proposal = { proposalId: 'p1', vault: 'engineering', memoryId: 1, baseRev: 1, candidate, origin: { sourceActor: 'agent' }, ...extra };
+    const client = openClient({ state: { slipsByVault: { engineering: [card, other] }, graph: { nodes: [card, other], edges: [] }, proposals: [proposal] } });
+    const accept = () => client.run('decideStaticProposal(state.proposals[0], proposalSlip(state.proposals[0]), "accepted")');
+    return { client, accept, cards: () => plain(client.run('staticSlips()')), edges: () => plain(client.run('graphData().edges')) };
+  };
+  const body = { kind: 'gotcha', domain: 'backend', text: 'New text', tags: [], files: ['y.js'] };
+
+  const replaced = start({ action: 'supersede', title: 'Old', body: { text: 'Old text' }, state: 'superseded', replacement: { title: 'New', body } });
+  replaced.accept();
+  const [old, created] = [1, 3].map((id) => replaced.cards().find((slip) => slip.id === id));
+  assert.deepEqual([old.state, old.supersededBy, old.text], ['superseded', 3, 'Old text']);
+  assert.deepEqual([created.state, created.title, created.text, created.kind, created.files.join(), created.humanVerified], ['active', 'New', 'New text', 'gotcha', 'y.js', true]);
+  assert.deepEqual(replaced.edges().map((edge) => [edge.fromId, edge.toId, edge.edgeKind]), [[3, 1, 'supersedes']]);
+
+  const archived = start({ action: 'archive', title: 'Old', body: { text: 'Old text' }, state: 'archived' });
+  archived.client.run('state.hygiene = { audit: { findings: [] }, stale: { dormantEntries: [{ vault: "engineering", id: 1 }] } }');
+  archived.accept();
+  assert.equal(archived.cards().find((slip) => slip.id === 1).state, 'archived');
+  assert.equal(archived.client.run('state.hygiene.stale.dormantEntries.length'), 0);
+  assert.equal(archived.client.run('staticCards().length'), 1);
+
+  const linked = start({ action: 'edit', title: 'Old', body, state: 'active' }, { deferredEdges: [{ fromId: 1, toId: 2, edgeKind: 'blocks', label: 'First this' }] });
+  linked.accept();
+  const changed = linked.cards().find((slip) => slip.id === 1);
+  assert.deepEqual([changed.text, changed.tags, changed.files, 'action' in changed, 'body' in changed], ['New text', [], ['y.js'], false, false]);
+  assert.deepEqual(linked.edges().map((edge) => [edge.fromId, edge.toId, edge.edgeKind, edge.label]), [[1, 2, 'blocks', 'First this']]);
+
+  // A new card from an agent, and a change by an agent to a pinned card, wait in the same shape as on the server.
+  const { client } = start({ action: 'edit', title: 'Old', body, state: 'active' });
+  client.run('state.proposals = []; newStaticSlip({ vault: "engineering", text: "Suggested text", kind: "fact", actor: "agent" })');
+  assert.match(client.run('proposalDiff(state.proposals[0], null, null)').textContent, /Suggested new card.*Suggested text/);
+  client.run('decideStaticProposal(state.proposals[0], proposalSlip(state.proposals[0]), "accepted")');
+  assert.equal(client.run('staticSlips().find((slip) => slip.id === 3).text'), 'Suggested text');
+  assert.equal(client.run('staticChange({ id: 3 }, "edit", { ifRev: 1, pinned: true, actor: "human" }); staticChange({ id: 3 }, "archive", { ifRev: 2, actor: "agent" }).action'), 'proposed');
+  assert.equal(client.run('state.proposals[0].candidate.action'), 'archive');
 });

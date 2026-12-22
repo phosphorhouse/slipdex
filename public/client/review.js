@@ -199,8 +199,8 @@ function renderReview() {
       reviewGroup(t('review.proposals'), t('review.proposalsHelp'), items.proposals.map((proposal) => {
         const slip = proposalSlip(proposal);
         const title = proposal.candidate?.title || (slip.id ? titleByRef(slip.vault, slip.id) : '');
-        return reviewRow(title, t(proposal.create ? 'review.wantsNew' : 'review.wantsChange', { who: writerLabel(proposal), vault: vaultLabel(slip.vault) }), [
-          action(t('review.compare'), () => proposal.create ? reviewNewProposal(proposal) : openCard(slip), { className: 'primary' }),
+        return reviewRow(title, t('review.wants.' + proposalEffect(proposal), { who: writerLabel(proposal), vault: vaultLabel(slip.vault) }), [
+          action(t('review.compare'), () => createsCard(proposal) ? reviewNewProposal(proposal) : openCard(slip), { className: 'primary' }),
         ]);
       })),
       reviewGroup(t('review.people'), t('review.peopleHelp'), items.people.map((candidate) => reviewRow(fieldLabel(candidate.field),

@@ -201,6 +201,7 @@ main > .notice { max-width: 1420px; margin: 0 auto 18px; }
 .foldout:not([open]) > :not(summary) { display: none; }
 .foldout > :not(summary) { padding: 4px 0 8px; }
 .list-button { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; width: 100%; min-height: 40px; padding: 9px 8px; border: 0; border-top: 1px solid var(--line); background: transparent; text-align: start; overflow-wrap: anywhere; }
+.link-note { padding: 0 8px 9px; }
 .list-button .muted { flex: none; max-width: 45%; text-align: end; }
 .list-button[aria-pressed="true"] { font-weight: 600; }
 :is(li:first-child, h3 + .list-button) > .list-button, h3 + .list-button { border-top: 0; }
@@ -256,9 +257,12 @@ main > .notice { max-width: 1420px; margin: 0 auto 18px; }
 .diff-columns h3 { color: var(--secondary); }
 .diff-title { font-weight: 600; }
 .diff-text { font-size: 0.9375rem; }
-.diff-text p { min-height: 0.75em; padding: 1px 6px; margin-inline: -6px; }
-.diff-text .diff-add { background: color-mix(in oklch, var(--good) 16%, transparent); }
-.diff-text .diff-remove { background: color-mix(in oklch, var(--danger) 13%, transparent); }
+.diff-text h4 { margin: 10px 0 0; color: var(--secondary); font-size: 0.875rem; }
+.diff-columns :is(.diff-title, .diff-text p, .diff-text h4) { min-height: 0.75em; padding: 1px 6px; margin-inline: -6px; }
+.facts :is(del, ins) { padding: 1px 4px; }
+.facts ins { text-decoration: none; }
+.diff-add { background: color-mix(in oklch, var(--good) 16%, transparent); }
+.diff-remove { background: color-mix(in oklch, var(--danger) 13%, transparent); }
 
 /* Review */
 #review > * { max-width: 1000px; }
