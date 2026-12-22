@@ -12,6 +12,7 @@ import { createLeaseManager } from '../src/leases.mjs';
 import { createProfileStore } from '../src/profile.mjs';
 import { createSealedStore } from '../src/sealed.mjs';
 import { openBrowserSafe, startStudioServer } from '../src/server.mjs';
+import { discoverSessions } from '../src/sessions.mjs';
 import { createSlipdexStore } from '../src/store.mjs';
 import { studioScripts } from '../src/studio-assets.mjs';
 
@@ -373,7 +374,7 @@ function isolateHome(t, dir) {
   });
 }
 
-async function runStudioClient(server, location, initialCookie, { rejectBearerOnce = false } = {}) {
+async function runStudioClient(server, location, initialCookie, { rejectBearerOnce = false, hold } = {}) {
   const page = await loopbackRequest(server.port, '/index.html');
   const scripts = await Promise.all(studioScripts(page.text).map(async (file) => {
     const res = await loopbackRequest(server.port, '/' + file);
@@ -416,6 +417,7 @@ async function runStudioClient(server, location, initialCookie, { rejectBearerOn
     },
     window: { innerWidth: 1280, addEventListener() {} },
     fetch: async (targetPath, options = {}) => {
+      if (hold?.path === targetPath) await hold.until;
       const headers = { ...(options.headers || {}), Origin: location.origin, Cookie: cookie };
       if (rejectBearerOnce && !bearerRejected && targetPath === '/api/v1/bootstrap' && headers.Authorization) {
         headers.Authorization = 'Bearer expired-session';
@@ -507,6 +509,52 @@ test('Every view of an empty memory opens and shows no leftover values as text',
     if (id !== 'map') assert.ok(shown.some((value) => value.length > 3), `${id} must show something`);
     assert.deepEqual(shown.filter((value) => /^(?:null|false|undefined|NaN)$|undefined|\[object /.test(value)), [], id);
   }
+});
+
+test('Studio opens while it still looks for past sessions', async (t) => {
+  const fixture = await studioFixture(t);
+  isolateHome(t, fixture.dataDir);
+  const transcript = path.join(fixture.dataDir, '.claude', 'projects', 'shop', 'late-session.jsonl');
+  await fs.mkdir(path.dirname(transcript), { recursive: true });
+  await fs.writeFile(transcript, JSON.stringify({ sessionId: 'late-session', role: 'user', content: 'Found after the cards' }) + '\n');
+  const server = await fixture.start();
+  const launch = await loopbackRequest(server.port, new URL(server.launchUrl).pathname);
+  let release;
+  const until = new Promise((resolve) => { release = resolve; });
+  // The client only finishes its start here if it does not wait for the sessions.
+  const { elements, context } = await runStudioClient(server, new URL(launch.headers.location, server.launchUrl),
+    launch.headers['set-cookie'][0].split(';')[0], { hold: { path: '/api/v1/sessions', until } });
+  const texts = (node) => node instanceof DomStub ? [node.textContent, ...node.children.flatMap(texts)] : [node];
+  assert.equal(vm.runInContext('mode', context), 'live');
+  context.navigate('sessions');
+  assert.ok(texts(elements.get('sessions')).includes('Looking for past sessions'));
+  release();
+  for (let i = 0; i < 100 && !vm.runInContext('state.sessions', context); i++) await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.ok(texts(elements.get('sessions')).includes('Found after the cards'), 'the open view shows them without a click');
+});
+
+test('Antigravity conversations are found at their fixed place, without following links', async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'slipdex-antigravity-'));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  isolateHome(t, home);
+  const brain = path.join(home, '.gemini', 'antigravity', 'brain');
+  const write = async (folder, text) => {
+    const logs = path.join(folder, '.system_generated', 'logs');
+    await fs.mkdir(logs, { recursive: true });
+    await fs.writeFile(path.join(logs, 'transcript.jsonl'), JSON.stringify({ role: 'user', content: text }) + '\n');
+  };
+  await write(path.join(brain, 'conversation-a'), 'A real conversation');
+  await fs.writeFile(path.join(brain, 'conversation-a', 'other.jsonl'), JSON.stringify({ role: 'user', content: 'Not a transcript' }) + '\n');
+  await fs.mkdir(path.join(brain, 'conversation-without-transcript'));
+  const outside = path.join(home, 'outside');
+  await write(outside, 'Outside of the folder');
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  await fs.symlink(outside, path.join(brain, 'linked-conversation'), linkType);
+  await fs.mkdir(path.join(brain, 'conversation-b'));
+  await fs.symlink(path.join(outside, '.system_generated'), path.join(brain, 'conversation-b', '.system_generated'), linkType);
+
+  const found = discoverSessions({ harnessFilter: 'antigravity' });
+  assert.deepEqual(found.map((session) => [session.sessionId, session.title]), [['conversation-a', 'A real conversation']]);
 });
 
 test('In-process mintLaunchUrl issues distinct single-use launch links on the bound port', async (t) => {

@@ -26,6 +26,7 @@ Slipdex now has a Studio that you can read like a stack of cards, a search that 
 - **An import is saved completely or not at all,** and each card goes back into the vault it came from. A large import is about four times as fast.
 - **Replacing a card keeps what you do not mention:** files, tags, alternatives, fix, rationale, pin and end date.
 - **Studio opens a large memory at once.** With 2,000 cards, the checks behind it take about 0.5 s instead of 3.5 s.
+- **Cards no longer wait for past sessions.** Studio shows the cards first and looks for conversations afterwards. Finding Antigravity conversations no longer reads every folder around them.
 
 ### Fixed
 - Private notes stay in the private vault, also when an imported row names a project.

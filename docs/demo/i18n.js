@@ -473,6 +473,7 @@
     ['sessions.tool', 'Tool', 'Araç'],
     ['sessions.allTools', 'All tools', 'Tüm araçlar'],
     ['sessions.turns', '{count:message/messages}', '{count} mesaj'],
+    ['sessions.loading', 'Looking for past sessions', 'Geçmiş oturumlar aranıyor'],
     ['sessions.none', 'No sessions found', 'Oturum bulunamadı'],
     ['sessions.noneHelp', 'Slipdex looks for conversations from Claude Code, Codex, Antigravity and OpenCode on this computer.', 'Slipdex bu bilgisayarda Claude Code, Codex, Antigravity ve OpenCode konuşmalarını arar.'],
     ['sessions.noTurns', 'This conversation has no readable messages.', 'Bu konuşmada okunabilir mesaj yok.'],
@@ -494,7 +495,7 @@
     ['sessions.copyStarter', 'Copy only the first prompt', 'Yalnızca ilk istemi kopyala'],
     ['sessions.downloadMd', 'Download .md', '.md indir'],
 
-    // Import and export
+    // Transfer view: cards from and to other tools
     ['transfer.subtitle', 'Bring in what other tools remember, or take your cards with you.', 'Diğer araçların hatırladıklarını alın veya kartlarınızı yanınızda götürün.'],
     ['transfer.found', 'Found on this computer', 'Bu bilgisayarda bulunanlar'],
     ['transfer.foundHelp', 'Preview shows what would be added. It changes nothing.', 'Önizleme, neyin ekleneceğini gösterir. Hiçbir şeyi değiştirmez.'],

@@ -2,6 +2,28 @@
 
 // Past agent sessions.
 
+let sessionsError = '';
+
+/** Looks for past sessions and shows them wherever they matter. Until then `state.sessions` is not set. */
+async function loadSessions() {
+  try {
+    const found = await api('/sessions');
+    state.sessions = all(found.sessions);
+    sessionsError = '';
+  } catch (error) {
+    sessionsError = error.message;
+  }
+  if (active === 'sessions') renderSessions();
+  // An open card links to the session it came from. Leave the card alone while somebody uses it.
+  else if (active === 'cards' && cardDetails && !$('open-card')?.contains(document.activeElement)) renderOpenCard();
+}
+
+function noSessions() {
+  if (sessionsError) return empty(sessionsError);
+  if (mode === 'live' && !state.sessions) return empty(t('sessions.loading'));
+  return el('div', { className: 'empty-state' }, [el('strong', { text: t('sessions.none') }), text(t('sessions.noneHelp'))]);
+}
+
 function filteredSessions() {
   return all(state.sessions).filter((item) => !sessionFilter || item.harness === sessionFilter);
 }
@@ -121,7 +143,7 @@ function renderSessions() {
           $('sessions').querySelector('[name="harness"]').focus();
         },
       }))),
-    mode === 'unavailable' ? '' : !list.length ? el('div', { className: 'empty-state' }, [el('strong', { text: t('sessions.none') }), text(t('sessions.noneHelp'))]) :
+    mode === 'unavailable' ? '' : !list.length ? noSessions() :
       el('div', { className: 'split session-split', 'data-reading': String(Boolean(known)) }, [
         el('div', { className: 'card-list session-list' }, list.map((session) => el('button', {
           type: 'button', className: 'card-row', 'data-key': session.sessionId, 'aria-pressed': String(timeline?.sessionId === session.sessionId),

@@ -3,13 +3,12 @@
 // Start-up, keyboard shortcuts and the command palette. Loaded last.
 
 async function hydrate() {
-  const [bootstrap, graph, proposals, sessions] = await Promise.all([
-    api('/bootstrap'), api('/graph'), api('/proposals'), api('/sessions'),
-  ]);
-  state = { ...bootstrap, graph, proposals: proposals.proposals, sessions: sessions.sessions };
+  const [bootstrap, graph, proposals] = await Promise.all([api('/bootstrap'), api('/graph'), api('/proposals')]);
+  state = { ...bootstrap, graph, proposals: proposals.proposals };
   await loadCards();
-  // Comparing every pair of cards takes longest in a large memory, so nothing waits for it.
+  // Comparing every pair of cards and looking for past sessions can take long, so nothing waits for them.
   void loadChecks();
+  void loadSessions();
 }
 
 async function bootstrap() {

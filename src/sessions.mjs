@@ -38,7 +38,7 @@ function sessionRoots(customDirs, includeHostDirs = true) {
   ];
 }
 
-function* walkSessions(root, directory, depth, harness) {
+function* walkSessions(root, directory, depth) {
   if (depth < 0) return;
   let entries;
   try {
@@ -51,11 +51,28 @@ function* walkSessions(root, directory, depth, harness) {
     if (skippedDirectories.has(entry.name.toLowerCase()) || entry.isSymbolicLink()) continue;
     const candidate = path.join(directory, entry.name);
     if (entry.isDirectory()) {
-      yield* walkSessions(root, candidate, depth - 1, harness);
+      yield* walkSessions(root, candidate, depth - 1);
     } else if (entry.isFile() && sessionExtension.test(entry.name)) {
-      if (harness === 'antigravity' && !/[/\\]\.system_generated[/\\]logs[/\\]transcript\.jsonl$/i.test(candidate)) continue;
       const realFile = fs.realpathSync(candidate);
       if (inside(root, realFile)) yield realFile;
+    }
+  }
+}
+
+/**
+ * Antigravity keeps one transcript per conversation, always at the same place. The folders around it
+ * can hold tens of thousands of other files, so this looks there directly instead of walking them.
+ */
+function* antigravityTranscripts(root) {
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || skippedDirectories.has(entry.name.toLowerCase())) continue;
+    const candidate = path.join(root, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
+    try {
+      if (!fs.lstatSync(candidate).isFile() || hasSymlinkBetween(root, candidate)) continue;
+      const realFile = fs.realpathSync(candidate);
+      if (inside(root, realFile)) yield realFile;
+    } catch (error) {
+      if (!missing(error)) throw error;
     }
   }
 }
@@ -74,7 +91,7 @@ function sessionFiles(customDirs, harnessFilter, includeHostDirs = true) {
       throw error;
     }
     if (/^[\\/]{2}/.test(root)) continue;
-    for (const file of walkSessions(root, root, 8, harness)) {
+    for (const file of harness === 'antigravity' ? antigravityTranscripts(root) : walkSessions(root, root, 8)) {
       if (!files.has(file)) files.set(file, harness);
     }
   }
