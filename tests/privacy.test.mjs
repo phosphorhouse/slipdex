@@ -362,3 +362,16 @@ test('an agent that cleans up leaves other projects alone', (t) => {
   assert.equal(store.listSlips({ vault: 'project:blog', state: 'active', ctx: human }).items.length, 1);
   assert.equal(store.cleanWorkspace({ scope: 'stale', ctx: human }).archivedCount, 1, 'the owner cleans everything');
 });
+
+test('looking at an empty data folder creates nothing in it', (t) => {
+  const { folder } = openStore(t);
+  const dataDir = path.join(folder, 'empty');
+  fs.mkdirSync(dataDir);
+  for (const command of [['doctor'], ['vault', 'list'], ['stats'], ['taxonomy'], ['proposals', 'list'], ['recall', 'anything'], ['list'], ['audit'], ['radar']]) {
+    const { stdout } = spawnSync(process.execPath, [BIN, ...command, '--json', '--data-dir', dataDir], {
+      cwd: folder, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: folder, USERPROFILE: folder },
+    });
+    assert.equal(fs.existsSync(path.join(dataDir, 'catalog.db')), false, command.join(' '));
+    if (command[0] === 'doctor') assert.match(stdout, /not initialized yet/);
+  }
+});

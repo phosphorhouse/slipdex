@@ -2151,7 +2151,7 @@ export function createSlipdexStore(opts = {}) {
     const ownProjects = new Set([project, ...(ctx.projects ?? [])].filter(Boolean).map((name) => `project:${slugifyProject(name)}`));
     const otr = isOffTheRecordActive(ctx);
     if (otr && !fs.existsSync(paths.catalogPath)) return [];
-    const readOnly = otr || (!catalogRw && fs.existsSync(paths.catalogPath));
+    const readOnly = otr || !catalogRw;
     const vaults = [];
     for (const row of getAllVaultRows({ readOnly })) {
       const needsNoLease = row.encryption_tier === 'open' && row.mode === 'read-write';
