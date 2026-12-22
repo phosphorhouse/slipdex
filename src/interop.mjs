@@ -305,7 +305,8 @@ function markdownSlip(body, meta = {}) {
   const heading = /^#{1,6}\s+(.+)(?:\r?\n|$)/.exec(body);
   const title = meta.title ?? meta.name ?? meta.description ?? heading?.[1];
   let text = heading && heading[1] === title ? body.slice(heading[0].length).trim() : body;
-  const privateVault = /<!-- slipdex:private (\S+) -->\s*/.exec(text);
+  // Files with their own fields say it there. Everywhere else the mark counts only directly below the heading.
+  const privateVault = 'vault' in meta ? null : /^<!-- slipdex:private (\S+) -->\s*/.exec(text);
   if (privateVault) {
     text = text.replace(privateVault[0], '').trim();
     meta = { ...meta, vault: privateVault[1], gated: true };
@@ -1157,12 +1158,22 @@ const oneLine = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const safeFence = (value) => value.replaceAll(startFence, '&lt;!-- slipdex:start --&gt;').replaceAll(endFence, '&lt;!-- slipdex:end --&gt;');
 const serializeLines = (records) => records.length ? records.map((record) => JSON.stringify(record)).join('\n') + '\n' : '';
 
-/** Says in a rules file that an entry comes from a private vault, so that an import does not open it to every agent. */
-const privateNote = (slip) => slip.gated ? `<!-- slipdex:private ${slip.vault} -->\n\n` : '';
+const entryHeading = /^#{1,6}[ \t](?!(?:Fix|Rationale)[ \t]*$).*$/gmi;
+
+/**
+ * One entry in a rules file. The line below a heading says that it comes from a private vault, so that an import
+ * does not open it to every agent. An import splits at every heading, so each one needs that line.
+ */
+function ruleSection(slip) {
+  const title = `## ${oneLine(slip.title) || 'Memory'}\n\n`;
+  if (!slip.gated) return title + body(slip).replace(/^(\s*)<(?=!-- slipdex:private )/, '$1&lt;');
+  const mark = `<!-- slipdex:private ${slip.vault} -->`;
+  return `${title}${mark}\n\n${body(slip).replace(entryHeading, (heading) => `${heading}\n\n${mark}`)}`;
+}
 
 function ruleSections(slips, profile) {
   return [
-    ...slips.map((slip) => `## ${oneLine(slip.title) || 'Memory'}\n\n${privateNote(slip)}${body(slip)}`),
+    ...slips.map(ruleSection),
     ...(profile ? [`## Shared profile\n\n${JSON.stringify(profile)}`] : []),
   ].map(safeFence);
 }

@@ -116,6 +116,30 @@ test('an entry from a private vault stays private after an export and an import'
   assert.equal(importExternal({ store: open.store, sourcePath: file, format: 'native-jsonl', vault: 'project:shop', ctx: importer }).imported, 1, 'the owner decides');
 });
 
+test('only the export itself can mark an entry as private in a rule file', (t) => {
+  const mark = '<!-- slipdex:private ops -->';
+  const open = openStore(t);
+  const texts = [`Export writes ${mark} before each private entry`, `${mark} is what the export writes first`];
+  for (const text of texts) open.store.rememberSlip({ title: 'How the export marks entries', text }, human);
+  const secret = openStore(t);
+  secret.store.ensureVault('ops', { mode: 'on-demand', encryptionTier: 'gated' }, human);
+  secret.store.rememberSlip({ vault: 'ops', title: 'Ledger notes', text: 'The old ledger runs at night\n\n## Access\n\nThe ledger key rotates on Monday' }, human);
+  for (const format of ['codex', 'opencode', 'antigravity', 'cursor', 'claude-memory']) {
+    const load = (source, vault) => {
+      const target = openStore(t);
+      const out = path.join(source.folder, format);
+      exportExternal({ store: source.store, targetPath: out, format, vault, ctx: human });
+      importExternal({ store: target.store, sourcePath: format === 'cursor' ? path.join(out, '.cursor', 'rules') : out, format, ctx: importer });
+      return vaultsWith(target.store);
+    };
+    const kept = load(open, 'engineering');
+    assert.deepEqual(kept.map(([name]) => name), ['engineering', 'engineering'], format);
+    assert.ok(kept.every(([, text]) => text.includes('slipdex:private ops')), format);
+    const entries = load(secret, 'ops');
+    assert.ok(entries.length > 0 && entries.every(([name, text]) => name === 'ops' && !text.includes('slipdex:private')), format + ': every part of a private entry stays private');
+  }
+});
+
 test('a list of packs names the file of the right project', (t) => {
   const { dataDir, store } = openStore(t);
   store.rememberSlip({ vault: 'project:_shop', text: 'Private marker' }, human);
