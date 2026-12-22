@@ -1,10 +1,10 @@
 <div align="center">
 
-![Slipdex v0.4](./assets/hero-banner.webp)
+![Slipdex, a card box for coding agents](./assets/hero-banner.webp)
 
 # Slipdex
 
-**Structured multi-vault memory, `< 5 ms` Memory Packs, ambient session radar, and revision lineage across every AI coding tool you run, stored 100% locally.**
+**A notebook that your AI coding tools share. Save how your project runs its tests once, and both Claude Code and Codex can look it up.**
 
 [![Node.js >= 22.13](https://img.shields.io/badge/node-%3E%3D22.13-2ea043?style=flat-square)](https://nodejs.org/)
 [![Zero Dependencies](https://img.shields.io/badge/runtime%20deps-0-1f6feb?style=flat-square)](#60-second-quickstart)
@@ -19,11 +19,11 @@
 
 ---
 
-Flat Markdown memory files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) grow noisy fast: old project rules burn context window on unrelated tasks, coding agents occasionally overwrite rules you already verified, and switching between **Antigravity**, **Codex**, **Claude Code**, **Grok Build (formerly Cursor)**, and **OpenCode** means repeating the same bug fixes across separate silos.
+Rule files such as `CLAUDE.md` and `AGENTS.md` keep growing, and what you taught one agent stays unknown to the next one.
 
-**Slipdex** stores durable knowledge as revisioned **slips** isolated into separate local SQLite WAL + FTS5 vaults (`engineering`, `project:<slug>`, gated `on-demand` vaults, an 11-field `Identity Card`, and an asymmetric write-only `sealed-journal`). Open vaults automatically compile into lightweight `packs/<domain>.md` files with cross-domain `See Also` pointers so agents load relevant knowledge in `< 5 ms` via native `read_file` just like local Skills, while the visual Studio stays at `0 MB` background RAM until you click its desktop icon.
+Slipdex keeps each preference, fix and decision as its own card, in SQLite files on your computer. Agents search the cards, or read one short Markdown page per topic. Once you confirm or pin a card, they can only suggest changes to it. You read and correct everything in Studio, a page that runs on your own machine.
 
-No cloud accounts. No vector-DB daemons. Zero npm runtime packages.
+There is no account, no cloud service and no npm package besides Slipdex itself. What an agent looks up becomes part of its conversation, so its model provider sees that part, as with any other file the agent reads.
 
 <p align="center">
   <img src="./assets/studio-cards.webp" alt="Slipdex Studio: a list of memory cards, newest first, next to one open card that says whether it is still true, where it came from and whether agents use it" width="100%" />
@@ -106,8 +106,8 @@ Each [GitHub Release](https://github.com/phosphorhouse/slipdex/releases) include
 
 | Asset | What it is |
 | :--- | :--- |
-| `slipdex-v0.4.4-windows-x64.zip` | Portable folder: `Slipdex.exe` (about 3.5 MB) plus the Slipdex package files. Unzip anywhere and run `Slipdex.exe`. |
-| `slipdex-v0.4.4-source.zip` | Source snapshot of the release. |
+| `slipdex-v<version>-windows-x64.zip` | Portable folder: `Slipdex.exe` (about 3.5 MB) plus the Slipdex package files. Unzip anywhere and run `Slipdex.exe`. |
+| `slipdex-v<version>-source.zip` | Source snapshot of the release. |
 | `SHA256SUMS.txt` | SHA-256 checksums for the assets. Check one with `Get-FileHash -Algorithm SHA256 <file>` in PowerShell. |
 
 The shell still needs **Node.js `>= 22.13.0`**, because it runs the same zero-dependency Slipdex server. It opens Studio in its own window with a signed-in session, adds a tray icon (`Open Slipdex Studio`, `Open in Browser`, `Quit`), and stops its local server when you close the window or choose Quit. A Windows Job Object also stops the server if the app crashes. If Node.js or Slipdex is missing, the window shows the setup steps and a Retry button.
@@ -246,7 +246,7 @@ Requires Rust (MSVC toolchain) and Visual Studio Build Tools with the C++ worklo
 .\src-rust\build-windows.ps1
 
 # Also write the release assets and SHA256SUMS.txt
-.\src-rust\build-windows.ps1 -OutDir .\dist-release\v0.4.4
+.\src-rust\build-windows.ps1 -OutDir .\dist-release\v0.5.0
 ```
 
 ## License
@@ -299,11 +299,11 @@ Kodlama ajanına açık bir sohbetin içinden tek satırla kurdurmak için:
 
 Her GitHub Release sürümünde, taşınabilir ZIP içinde Tauri v2 ile yazılmış yerel bir Windows kabuğu bulunur:
 
-- `slipdex-v0.4.4-windows-x64.zip`: Taşınabilir klasör. `Slipdex.exe` (yaklaşık 3,5 MB) ve Slipdex paket dosyalarını içerir; istediğin yere açıp `Slipdex.exe` dosyasını çalıştır.
-- `slipdex-v0.4.4-source.zip`: Sürümün kaynak kodu.
+- `slipdex-v<version>-windows-x64.zip`: Taşınabilir klasör. `Slipdex.exe` (yaklaşık 3,5 MB) ve Slipdex paket dosyalarını içerir; istediğin yere açıp `Slipdex.exe` dosyasını çalıştır.
+- `slipdex-v<version>-source.zip`: Sürümün kaynak kodu.
 - `SHA256SUMS.txt`: Dosyaların SHA-256 özetleri. PowerShell içinde `Get-FileHash -Algorithm SHA256 <dosya>` ile doğrulayabilirsin.
 
-Uygulama yine **Node.js `>= 22.13.0`** ister. Studio kendi penceresinde oturum açılmış olarak başlar; sistem tepsisinde `Open Slipdex Studio`, `Open in Browser` ve `Quit` seçenekleri bulunur. Pencereyi kapattığında veya Quit seçtiğinde yerel sunucu da kapanır. Node.js veya Slipdex eksikse pencere kurulum adımlarını ve Retry düğmesini gösterir. Uygulama her açılışta boş bir `127.0.0.1` portunda kendine ait bir Studio sunucusu başlatır ve `studio-runtime.json` dosyasına hiç dokunmaz; CLI veya masaüstü kısayoluyla açtığın Studio çalışmaya devam eder. Port her açılışta değiştiği için yalnızca pencereye kayıtlı görünüm ayarları (tema, dar kenar çubuğu, azaltılmış hareket) varsayılandan başlar; dil ve grafik ayarları sunucuda saklanır. Derleme betiği yerel yolları ikili dosyadan çıkarır ve bir yol veya kullanıcı adı kalırsa yalnızca kategori ve sayı yazarak 1 koduyla durur. Kaynaktan derlemek için: `.\src-rust\build-windows.ps1` (sürüm dosyaları için `-OutDir .\dist-release\v0.4.4`).
+Uygulama yine **Node.js `>= 22.13.0`** ister. Studio kendi penceresinde oturum açılmış olarak başlar; sistem tepsisinde `Open Slipdex Studio`, `Open in Browser` ve `Quit` seçenekleri bulunur. Pencereyi kapattığında veya Quit seçtiğinde yerel sunucu da kapanır. Node.js veya Slipdex eksikse pencere kurulum adımlarını ve Retry düğmesini gösterir. Uygulama her açılışta boş bir `127.0.0.1` portunda kendine ait bir Studio sunucusu başlatır ve `studio-runtime.json` dosyasına hiç dokunmaz; CLI veya masaüstü kısayoluyla açtığın Studio çalışmaya devam eder. Port her açılışta değiştiği için yalnızca pencereye kayıtlı görünüm ayarları (tema, dar kenar çubuğu, azaltılmış hareket) varsayılandan başlar; dil ve grafik ayarları sunucuda saklanır. Derleme betiği yerel yolları ikili dosyadan çıkarır ve bir yol veya kullanıcı adı kalırsa yalnızca kategori ve sayı yazarak 1 koduyla durur. Kaynaktan derlemek için: `.\src-rust\build-windows.ps1` (sürüm dosyaları için `-OutDir .\dist-release\v0.5.0`).
 
 ### Güvenlik Sınırları (Mode A)
 
