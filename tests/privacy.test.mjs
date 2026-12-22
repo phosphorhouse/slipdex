@@ -354,3 +354,11 @@ test('a project vault that is not open needs its name, also with a lease and ins
     assert.equal(store.getSlip('project:shop', pinned.id, inShop).slip.id, pinned.id);
   }
 });
+
+test('an agent that cleans up leaves other projects alone', (t) => {
+  const { store } = openStore(t);
+  for (const project of ['shop', 'blog']) store.rememberSlip({ vault: `project:${project}`, text: `Trial of the ${project}`, tentative: true, expiresAt: 1000 }, human);
+  for (const dryRun of [true, false]) assert.equal(store.cleanWorkspace({ scope: 'stale', dryRun, ctx: inShop }).archivedCount, 1);
+  assert.equal(store.listSlips({ vault: 'project:blog', state: 'active', ctx: human }).items.length, 1);
+  assert.equal(store.cleanWorkspace({ scope: 'stale', ctx: human }).archivedCount, 1, 'the owner cleans everything');
+});

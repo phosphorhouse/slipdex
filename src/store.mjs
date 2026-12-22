@@ -6760,7 +6760,8 @@ export function createSlipdexStore(opts = {}) {
       if (!access.allowed) throw new SlipdexError('VAULT_LEASE_REQUIRED', 'Maintenance requires vault write access.', { status: 403 });
       return [toVaultMeta(row, { filterTags: access.filterTags })];
     }
-    return getAllVaultRows({ readOnly: true }).filter(isOpenTextVault).map((row) => toVaultMeta(row));
+    const inScope = readableVaultNames({ ctx });
+    return getAllVaultRows({ readOnly: true }).filter((row) => isOpenTextVault(row) && inScope.includes(row.name)).map((row) => toVaultMeta(row));
   }
 
   function compactVaultSlips({
