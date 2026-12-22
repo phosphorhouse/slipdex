@@ -120,6 +120,21 @@ test('recall finds a Turkish noun in every case, plural or singular, in the ques
   });
 });
 
+test('a word with two meanings does not connect the words for each of them', (t) => {
+  const { store } = openStore(t);
+  const find = (text, q) => {
+    const vault = `project:meaning-${text.toLowerCase().replace(/[^a-z]+/g, '-')}`;
+    store.rememberSlip({ vault, kind: 'fact', domain: 'notes', text }, human);
+    return store.recallSlips(q, { vault, noTouch: true }).hits[0]?.match;
+  };
+  assert.equal(find('An operating system process', 'Which transaction?'), undefined);
+  assert.equal(find('Each transaction has a number', 'which process'), undefined);
+  assert.equal(find('An operating system process', 'işlem nerede'), 'full');
+  assert.equal(find('Each transaction has a number', 'işlem nerede'), 'full');
+  // "Client" may be a customer or a program. On its own that is only a hint.
+  assert.equal(find('The client closes idle connections', 'which customer'), 'partial');
+});
+
 test('recall connects retries and duplicates with idempotent handling', (t) => {
   const { store } = openStore(t);
   const ids = seedRecallFixture(store);

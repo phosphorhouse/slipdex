@@ -46,25 +46,31 @@ const TURKISH_CUES = new Set([
 /**
  * Words that mean the same thing in a developer's notes. One group per line; a two-word item is a phrase.
  * Keep entries general. A term that only helps one stored entry belongs in the tags of that entry.
+ *
+ * A group holds one meaning. A word with two meanings goes into two groups ("islem" is a process or a
+ * transaction, and those two are not the same). A question mark says that developers often mean something
+ * else by the word ("image" may be a Docker image), so a link from or to it is only a hint.
  */
 const GLOSSARY = [
-  ['backup', 'yedek', 'yedekleme', 'snapshot', 'dump'],
+  ['backup', 'yedek', 'yedekleme', 'snapshot?', 'dump'],
   ['restore', 'recovery', 'geri yukleme', 'kurtarma'],
   ['database', 'db', 'veritabani', 'veritaban', 'veri tabani'],
   ['password', 'passphrase', 'sifre', 'parola'],
-  ['secret', 'credential', 'gizli', 'api key'],
-  ['login', 'signin', 'sign in', 'giris', 'oturum'],
-  ['auth', 'authentication', 'kimlik dogrulama', 'oturum'],
+  ['secret', 'credential', 'gizli?', 'gizli anahtar', 'api key'],
+  ['login', 'signin', 'sign in', 'giris', 'oturum?', 'oturum ac'],
+  ['session', 'oturum'],
+  ['auth', 'authentication', 'kimlik dogrulama', 'oturum?'],
   ['token', 'jeton', 'belirtec'],
   ['encrypt', 'encryption', 'sifreleme'],
   ['security', 'guvenlik'],
-  ['permission', 'yetki', 'izin'],
-  ['deploy', 'release', 'ship', 'publish', 'yayin', 'dagitim', 'surum'],
-  ['production', 'prod', 'canli', 'yayin'],
+  ['permission', 'yetki', 'izin?'],
+  ['deploy', 'release', 'ship', 'publish', 'yayin', 'dagitim'],
+  ['release', 'surum'],
+  ['production', 'prod', 'canli?', 'yayin'],
   ['rollback', 'roll back', 'undo', 'revert', 'geri al'],
   ['staging', 'test sunucusu'],
   ['server', 'sunucu'],
-  ['log', 'gunluk', 'kayit'],
+  ['log', 'gunluk?', 'kayit?'],
   ['delete', 'remove', 'sil', 'silme', 'kaldir'],
   ['error', 'exception', 'failure', 'fail', 'hata'],
   ['bug', 'defect', 'hata', 'sorun'],
@@ -72,7 +78,7 @@ const GLOSSARY = [
   ['test', 'sinama'],
   ['slow', 'performance', 'yavas', 'performans'],
   ['fast', 'quick', 'hizli', 'cabuk'],
-  ['lock', 'busy', 'kilit'],
+  ['lock', 'busy?', 'kilit'],
   ['index', 'dizin', 'indeks'],
   ['query', 'sorgu'],
   ['table', 'tablo'],
@@ -81,27 +87,29 @@ const GLOSSARY = [
   ['endpoint', 'route', 'uc nokta'],
   ['request', 'istek'],
   ['response', 'yanit', 'cevap'],
-  ['payment', 'charge', 'checkout', 'odeme', 'tahsilat', 'cekim'],
+  ['payment', 'charge?', 'checkout?', 'odeme', 'tahsilat', 'cekim?'],
   ['invoice', 'bill', 'fatura'],
   ['vat', 'tax', 'kdv', 'vergi'],
-  ['money', 'currency', 'price', 'para', 'tutar', 'ucret', 'fiyat'],
-  ['customer', 'client', 'musteri'],
+  ['money', 'currency', 'para', 'tutar'],
+  ['price', 'fee', 'tutar', 'ucret', 'fiyat'],
+  ['customer', 'client?', 'musteri'],
   ['user', 'kullanici'],
   ['font', 'typeface', 'typography', 'yazi tipi', 'tipografi'],
   ['color', 'colour', 'renk'],
   ['purple', 'violet', 'mor'],
   ['dark', 'koyu', 'karanlik'],
-  ['light', 'acik'],
+  ['light', 'acik?'],
   ['theme', 'tema'],
   ['button', 'cta', 'dugme', 'buton'],
   ['label', 'etiket'],
   ['icon', 'ikon', 'simge'],
-  ['image', 'picture', 'photo', 'resim', 'gorsel', 'fotograf'],
-  ['animation', 'motion', 'transition', 'animasyon', 'hareket'],
-  ['interface', 'ui', 'screen', 'arayuz', 'ekran'],
-  ['form', 'input'],
+  ['image?', 'picture', 'photo', 'resim', 'gorsel', 'fotograf'],
+  ['animation', 'motion', 'transition?', 'animasyon', 'hareket?'],
+  ['interface?', 'ui', 'arayuz'],
+  ['screen', 'ekran'],
+  ['form', 'input?'],
   ['validation', 'validate', 'dogrulama'],
-  ['state', 'store', 'durum'],
+  ['state', 'store?', 'durum'],
   ['cache', 'onbellek'],
   ['memory', 'ram', 'bellek', 'hafiza'],
   ['gpu', 'graphics card', 'video card', 'ekran karti'],
@@ -110,20 +118,20 @@ const GLOSSARY = [
   ['recording', 'ses kaydi', 'kayit', 'kaydi'],
   ['audio', 'sound', 'voice', 'ses'],
   ['speech', 'transcribe', 'transcription', 'dictation', 'stt', 'konusma', 'yaziya dok', 'dikte'],
-  ['clip', 'distort', 'patla', 'cizirti'],
+  ['clip?', 'distort', 'patla?', 'cizirti'],
   ['turkish', 'turkce'],
   ['english', 'ingilizce'],
   ['language', 'dil', 'lang'],
-  ['letter', 'character', 'glyph', 'harf', 'karakter'],
-  ['uppercase', 'capital', 'buyuk harf'],
+  ['letter?', 'character', 'glyph', 'harf', 'karakter'],
+  ['uppercase', 'capital?', 'buyuk harf'],
   ['email', 'mail', 'eposta', 'e posta'],
   ['message', 'mesaj', 'ileti'],
   ['summary', 'summarize', 'recap', 'ozet'],
   ['short', 'brief', 'concise', 'kisa'],
   ['formal', 'resmi'],
-  ['tone', 'uslup', 'dil'],
+  ['tone', 'uslup', 'dil?'],
   ['write', 'yaz', 'yazma'],
-  ['commit', 'kaydet'],
+  ['commit', 'kaydet?'],
   ['pull request', 'pr', 'merge request', 'cekme istegi'],
   ['review', 'inceleme', 'gozden gecir'],
   ['branch', 'dal'],
@@ -132,24 +140,25 @@ const GLOSSARY = [
   ['version', 'surum'],
   ['install', 'setup', 'kur', 'kurulum'],
   ['shell', 'terminal', 'console', 'kabuk', 'konsol'],
-  ['path', 'yol'],
+  ['path', 'yol?'],
   ['file', 'dosya'],
   ['folder', 'directory', 'klasor', 'dizin'],
   ['quote', 'tirnak'],
   ['browser', 'tarayici'],
   ['e2e', 'end to end', 'uctan uca'],
   ['flaky', 'intermittent', 'randomly', 'kararsiz', 'arada bir'],
-  ['clock', 'time', 'saat', 'zaman'],
+  ['clock', 'saat'],
+  ['time', 'saat', 'zaman'],
   ['date', 'tarih'],
   ['midnight', 'gece yarisi'],
   ['friday', 'cuma'], ['monday', 'pazartesi'], ['tuesday', 'sali'], ['wednesday', 'carsamba'],
   ['thursday', 'persembe'], ['saturday', 'cumartesi'], ['sunday', 'pazar'],
   ['day', 'gun'], ['week', 'hafta'], ['month', 'ay'], ['year', 'yil'],
-  ['first', 'ilk', 'birinci'], ['second', 'ikinci'],
+  ['first', 'ilk', 'birinci'], ['second?', 'ikinci'],
   ['immediately', 'at once', 'right away', 'hemen', 'aninda'],
   ['keep', 'retain', 'sakla'],
-  ['process', 'transaction', 'islem'],
-  ['schedule', 'routine', 'takvim', 'program'],
+  ['process', 'islem'], ['transaction', 'islem'],
+  ['schedule', 'calendar', 'takvim'],
   ['meeting', 'toplanti'],
   ['duplicate', 'twice', 'double', 'cift', 'iki kez', 'iki kere', 'tekrar', 'idempotent', 'idempotency'],
   ['retry', 'try again', 'repeat', 'yeniden dene', 'tekrar', 'idempotent', 'idempotency'],
@@ -233,13 +242,16 @@ function turkishStems(word) {
   return [...new Set(stems)].filter((stem) => stem.length >= 4 || stem === plural || SHORT_TURKISH_STEMS.has(stem));
 }
 
+// A hint is too weak for a full match, unless the entry also shares another word with the question.
+const HINT_WEIGHT = 0.2;
 const GLOSSARY_WORDS = new Map();
 const GLOSSARY_PHRASES = [];
 for (const group of GLOSSARY) {
-  for (const item of group) {
-    const others = group.filter((other) => other !== item);
-    if (item.includes(' ')) GLOSSARY_PHRASES.push({ words: item.split(' '), group: others });
-    else GLOSSARY_WORDS.set(item, [...(GLOSSARY_WORDS.get(item) || []), ...others]);
+  const items = group.map((item) => ({ term: item.replace('?', ''), hint: item.endsWith('?') }));
+  for (const { term, hint } of items) {
+    const others = items.filter((other) => other.term !== term).map((other) => ({ term: other.term, hint: hint || other.hint }));
+    if (term.includes(' ')) GLOSSARY_PHRASES.push({ words: term.split(' '), group: others });
+    else GLOSSARY_WORDS.set(term, [...(GLOSSARY_WORDS.get(term) || []), ...others]);
   }
 }
 GLOSSARY_PHRASES.sort((a, b) => b.words.length - a.words.length);
@@ -290,7 +302,7 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
     if (phrase) {
       const span = tokens.slice(i, i + phrase.words.length);
       add(phrase.words.join(' '), 0.95);
-      for (const other of phrase.group) add(other, 0.8);
+      for (const { term, hint } of phrase.group) add(term, hint ? HINT_WEIGHT : 0.8);
       // The literal words still count, but one of them alone is weak evidence for the phrase.
       for (const part of span) if (!isFiller(part)) add(part, 0.6);
       concepts.push({ word: span.join(' '), terms: [...weights.values()], code: false });
@@ -308,8 +320,8 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
         if (looksTurkish || GLOSSARY_WORDS.has(stem)) add(stem, Math.max(0.6, 0.9 - index * 0.1));
       });
       for (const form of [word, ...english, ...stems]) {
-        for (const other of GLOSSARY_WORDS.get(form) || []) {
-          add(other, form === word || english.includes(form) ? 0.8 : 0.75);
+        for (const { term, hint } of GLOSSARY_WORDS.get(form) || []) {
+          add(term, hint ? HINT_WEIGHT : form === word || english.includes(form) ? 0.8 : 0.75);
         }
       }
     }
