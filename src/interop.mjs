@@ -1299,6 +1299,24 @@ function nativeRecords(slips, details, edges, profile) {
   ];
 }
 
+/**
+ * The mark in a Claude Memory note that proves that Slipdex wrote it: a digest of its name and its content.
+ * It no longer fits as soon as somebody edits, renames or copies the note. Changed line ends do not count.
+ */
+function noteDigest(name, content) {
+  return createHash('sha256').update(`${name}\n${content.replaceAll('\r\n', '\n')}`).digest('hex');
+}
+
+function markNote(name, content) {
+  return content.replace('\n---\n', `\nslipdexDigest: "${noteDigest(name, content)}"\n---\n`);
+}
+
+function isUntouchedNote(name, raw) {
+  const content = raw.replaceAll('\r\n', '\n');
+  const mark = /\nslipdexDigest: "([0-9a-f]{64})"(?=\n---\n)/.exec(content);
+  return mark !== null && noteDigest(name, content.replace(mark[0], '')) === mark[1];
+}
+
 function claudeNotes(slips, vault, profile, indexName) {
   const files = new Map();
   const links = [];
@@ -1306,10 +1324,10 @@ function claudeNotes(slips, vault, profile, indexName) {
     const name = `${slipName(slip, vault)}.md`;
     const type = ({ preference: 'user', gotcha: 'feedback', decision: 'project' })[slip.kind] ?? 'reference';
     const title = oneLine(slip.title) || 'Memory';
-    files.set(name, frontmatter({
+    files.set(name, markNote(name, frontmatter({
       name: title, description: title, type, kind: slip.kind, domain: slip.domain,
       tags: slip.tags, files: slip.files, pinned: slip.pinned, ...portableDetails(slip, vault),
-    }) + '\n' + body(slip) + '\n');
+    }) + '\n' + body(slip) + '\n'));
     links.push(`- [${title.replace(/[\[\]]/g, '')}](${name})`);
   }
   let index = '# Memory\n';
@@ -1499,6 +1517,14 @@ export function exportExternal({
       }
     }
     for (const [file, content] of destinations) atomicWrite(file, content);
+    if (format === 'claude-memory') {
+      // Claude reads every note in the folder, so notes of entries that are no longer exported have to go.
+      for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isFile() || !/\.md$/i.test(entry.name) || files.has(entry.name)) continue;
+        const raw = read(path.join(root, entry.name));
+        if (isUntouchedNote(entry.name, raw) && markdownParts(raw).meta.vault === effectiveVault) fs.rmSync(targetFile(root, entry.name, format));
+      }
+    }
     if (format === 'cursor' && !filename) {
       const writtenSet = new Set(destinations.map(([file]) => file));
       const dotCursorLexical = path.resolve(root, '.cursor');

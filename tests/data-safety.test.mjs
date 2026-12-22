@@ -297,3 +297,31 @@ test('a link keeps its note and its dates in every format that has links', (t) =
     assert.deepEqual(links, [['blocks', 'since the audit', 111_111, 222_222], ['relates_to', null, 333_333, null]], format);
   }
 });
+
+test('a new Claude Memory export removes its own old files and nothing else', (t) => {
+  const { folder, store } = openStore(t);
+  const out = path.join(folder, 'memory');
+  const write = (vault = 'engineering', options = {}) => exportExternal({ store, targetPath: out, format: 'claude-memory', vault, ctx: human, ...options });
+  for (const text of ['Try the violet theme', 'Try the green theme', 'Try the ledger queue', 'Always back up first']) store.rememberSlip({ text }, human);
+  store.rememberSlip({ vault: 'project:shop', text: 'The shop closes at noon' }, human);
+  write('project:shop');
+  write();
+  const file = (name) => path.join(out, name);
+  const first = fs.readFileSync(file('engineering-1.md'), 'utf8');
+  fs.writeFileSync(file('my-copy.md'), first);
+  fs.writeFileSync(file('my-note.md'), '# My note\n\nWritten by hand\n');
+  fs.appendFileSync(file('engineering-2.md'), '\nA person added this line.\n');
+  // What an earlier version wrote, without the mark.
+  fs.writeFileSync(file('engineering-9.md'), first.replace(/^slipdex.*\n/gm, ''));
+  // Git may change the line ends. That is not an edit.
+  fs.writeFileSync(file('engineering-3.md'), fs.readFileSync(file('engineering-3.md'), 'utf8').replaceAll('\n', '\r\n'));
+  for (const id of [1, 2, 3]) store.editSlip('engineering', id, { ifRev: 1, expiresAt: 1000 }, human);
+
+  write('engineering', { dryRun: true });
+  assert.ok(fs.existsSync(file('engineering-1.md')), 'a preview removes nothing');
+  write();
+  assert.deepEqual(fs.readdirSync(out).sort(), [
+    'MEMORY.md', 'engineering-2.md', 'engineering-4.md', 'engineering-9.md', 'my-copy.md', 'my-note.md', 'proj~shop-1.md',
+  ]);
+  assert.match(fs.readFileSync(file('engineering-2.md'), 'utf8'), /A person added this line/);
+});
