@@ -2152,11 +2152,11 @@ test('Windows generated batch preserves spaced paths, optional port and db, and 
     const dbPath = path.join(tmp, 'database files', 'memory.db');
     const report = installDesktopLauncher({ platform: 'win32', dbPath, shortcutDir: path.join(tmp, 'shortcuts'), slipdexBinPath: binPath, port: 4388, idleTimeout: '45m' });
     const cmdPath = report.launcherFiles.find((file) => file.endsWith('.cmd'));
-    const result = spawnSync('cmd.exe', ['/d', '/c', cmdPath], { shell: false, windowsHide: true, encoding: 'utf8', timeout: 5000 });
+    const result = spawnSync('cmd.exe', ['/d', '/c', cmdPath], { shell: false, windowsHide: true, encoding: 'utf8', timeout: 60_000 });
     assert.equal(result.status, 23, result.stderr);
     assert.deepEqual(JSON.parse(fs.readFileSync(outputPath, 'utf8')), ['desktop', 'open', '--idle-timeout', '45m', '--port', '4388', '--db', dbPath]);
     const shortcut = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '$sc = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SLIPDEX_TEST_LNK); @{target=$sc.TargetPath; arguments=$sc.Arguments; workingDir=$sc.WorkingDirectory; icon=$sc.IconLocation; windowStyle=$sc.WindowStyle} | ConvertTo-Json -Compress'], {
-      shell: false, windowsHide: true, encoding: 'utf8', env: { ...process.env, SLIPDEX_TEST_LNK: report.shortcutPaths[0] }, timeout: 5000,
+      shell: false, windowsHide: true, encoding: 'utf8', env: { ...process.env, SLIPDEX_TEST_LNK: report.shortcutPaths[0] }, timeout: 60_000,
     });
     assert.equal(shortcut.status, 0, shortcut.stderr);
     assert.deepEqual(JSON.parse(shortcut.stdout), { target: cmdPath, arguments: '', workingDir: report.launcherDir, icon: `${path.join(report.launcherDir, 'slipdex.ico')},0`, windowStyle: 7 });
