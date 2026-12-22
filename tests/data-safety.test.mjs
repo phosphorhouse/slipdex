@@ -208,3 +208,28 @@ test('a replaced entry knows its successor again after two restores', (t) => {
   const accepted = store.decideProposal('engineering', proposal.proposalId, { outcome: 'accepted' }, human).slip;
   assert.deepEqual([accepted.state, accepted.supersededBy], ['superseded', newSlip.id]);
 });
+
+const importFrom = (store, sourcePath, format, ctx = importer) =>
+  importExternal({ store, sourcePath: format === 'cursor' ? path.join(sourcePath, '.cursor', 'rules') : sourcePath, format, ctx });
+
+test('a checked entry stays checked when the owner brings it back, in every format that keeps single entries', (t) => {
+  const { folder, store } = openStore(t);
+  store.rememberSlip({ text: 'Only the owner edits this rule', humanVerified: true }, human);
+  for (const format of ['native-jsonl', 'mcp-memory', 'obsidian', 'claude-memory', 'cursor']) {
+    const out = path.join(folder, format);
+    exportExternal({ store, targetPath: out, format, ctx: human });
+    const owner = openStore(t).store;
+    importFrom(owner, out, format);
+    importFrom(owner, out, format);
+    assert.deepEqual(active(owner).map((slip) => slip.humanVerified), [true], `${format}: checked, and only once after a second import`);
+    const edit = owner.editSlip('engineering', active(owner)[0].id, { ifRev: 1, text: 'An agent changed the rule' }, agent);
+    assert.equal(edit.action, 'proposed', format);
+
+    const other = openStore(t).store;
+    importFrom(other, out, format, agent);
+    assert.deepEqual(active(other).map((slip) => slip.humanVerified), [false], `${format}: an agent cannot bring in a checked entry`);
+  }
+  // A rule file without an id is recognised by its text, wherever it stands in the folder.
+  for (const format of ['claude-memory', 'cursor']) importFrom(store, path.join(folder, format), format);
+  assert.equal(active(store).length, 1);
+});
