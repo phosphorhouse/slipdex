@@ -2341,7 +2341,7 @@ export function createSlipdexStore(opts = {}) {
     const activeHash = computeSlipHash({ kind: body.kind, domain: body.domain, text: body.text });
     const now = Date.now();
     const humanVerified = (prov.sourceActor === 'human' || prov.sourceActor === 'import') && input.humanVerified ? 1 : 0;
-    const legacyLocked = prov.sourceActor === 'legacy' && input.legacyLocked ? 1 : 0;
+    const legacyLocked = ['legacy', 'import'].includes(prov.sourceActor) && input.legacyLocked ? 1 : 0;
     const skipDedup = Boolean(input.skipDedup) && (prov.sourceActor === 'import' || prov.sourceActor === 'human');
     const vaultRowForRead = getVaultRowByName(vaultMeta.name, { readOnly: true });
     const canReadTargetVault =

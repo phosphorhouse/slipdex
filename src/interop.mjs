@@ -690,9 +690,8 @@ function isNativeRestoreCandidate(item, history) {
     Boolean(item.exportKey) ||
     history.length >= 2 ||
     Boolean(item.state && item.state !== 'active') ||
-    Boolean(item.legacyLocked) ||
     // A note without an id can only be recognised by its text. A key made from its place in the folder would copy it on every import.
-    Boolean(item.humanVerified && !/\.mdc?$/i.test(item.file)) ||
+    Boolean((item.legacyLocked || item.humanVerified) && !/\.mdc?$/i.test(item.file)) ||
     Boolean(item.sourceVault && item.id != null)
   );
 }
@@ -1129,13 +1128,14 @@ function frontmatter(fields) {
 
 /**
  * What a note or a rule file cannot show as text but must not lose: the vault that an import puts it back
- * into, the limits of a trial, and that a person checked the entry. An import by an agent ignores that last mark.
+ * into, the limits of a trial, and that a person checked or locked the entry. An import by an agent ignores the last two.
  */
 function portableDetails(slip, vault) {
   return {
     vault, confidence: slip.confidence,
     ...(slip.gated ? { gated: true } : {}),
     ...(slip.humanVerified ? { humanVerified: true } : {}),
+    ...(slip.legacyLocked ? { legacyLocked: true } : {}),
     ...(slip.alternatives ? { alternatives: slip.alternatives } : {}),
     ...(slip.tentative ? { tentative: true } : {}),
     ...(slip.expiresAt ? { expiresAt: slip.expiresAt } : {}),

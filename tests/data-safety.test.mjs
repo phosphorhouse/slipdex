@@ -212,6 +212,20 @@ test('a replaced entry knows its successor again after two restores', (t) => {
 const importFrom = (store, sourcePath, format, ctx = importer) =>
   importExternal({ store, sourcePath: format === 'cursor' ? path.join(sourcePath, '.cursor', 'rules') : sourcePath, format, ctx });
 
+test('a locked entry from an older version stays locked in every format that keeps single entries', (t) => {
+  const { folder, store } = openStore(t);
+  importFrom(store, writeRows(folder, [{ id: 1, vault: 'engineering', text: 'Never rename the ledger table', legacyLocked: true }]), 'native-jsonl');
+  for (const format of ['native-jsonl', 'mcp-memory', 'obsidian', 'claude-memory', 'cursor']) {
+    const out = path.join(folder, format);
+    exportExternal({ store, targetPath: out, format, ctx: human });
+    const owner = openStore(t).store;
+    importFrom(owner, out, format);
+    importFrom(owner, out, format);
+    assert.deepEqual(active(owner).map(({ legacyLocked }) => legacyLocked), [true], format);
+    assert.equal(owner.editSlip('engineering', active(owner)[0].id, { ifRev: 1, text: 'An agent changed the rule' }, agent).action, 'proposed', format);
+  }
+});
+
 test('a checked entry stays checked when the owner brings it back, in every format that keeps single entries', (t) => {
   const { folder, store } = openStore(t);
   store.rememberSlip({ text: 'Only the owner edits this rule', humanVerified: true }, human);
