@@ -204,9 +204,12 @@
       "filesOwned": [
         "src/demo-seed.mjs",
         "src/server.mjs",
+        "src/studio-assets.mjs",
         "public/index.html",
         "public/styles.css",
         "public/app.js",
+        "public/i18n.js",
+        "public/client/",
         "bin/slipdex.mjs",
         "bin/brain-shim.mjs"
       ]

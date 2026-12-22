@@ -3,131 +3,107 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Slipdex Studio for slips, lineage, and local memory.">
-  <title>Slipdex Studio | Local Agent Memory &amp; Lineage Atlas</title>
+  <meta name="description" content="See, check and correct what your coding agents remember.">
+  <title>Slipdex</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <a class="skip-link" href="#main" data-i18n="masthead.skipToWorkspace">Skip to workspace</a>
-  <header class="masthead">
-    <div class="masthead-start">
-      <button class="icon-button mobile-menu" id="menu-button" type="button" aria-label="Open workbench navigation" data-i18n-aria="masthead.openNav" aria-controls="rail" aria-expanded="false">
-        <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-      </button>
-      <button class="wordmark" id="home-button" type="button">
-        <svg class="icon brand-mark" width="27" height="27" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4m8 0h4v4m0 8v4h-4m-8 0H4v-4M8 9h8m-8 3h8m-8 3h5"/></svg>
-        <span>slipdex</span> <small data-i18n="masthead.brandSubtitle">STUDIO</small>
-      </button>
-    </div>
-    <div class="masthead-end">
-      <button class="button command-button" id="command-button" type="button" aria-keyshortcuts="Control+k Meta+k">
-        <svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
-        <span data-i18n="masthead.findAnything">Find anything</span><kbd>Ctrl K</kbd>
-      </button>
-      <div class="lang-pill" id="lang-switcher" role="group" aria-label="Interface language" data-i18n-aria="settings.interfaceLanguage" data-open="false"><button type="button" class="lang-current" lang="en" data-language="en" aria-pressed="true">EN</button><span class="lang-tray"><span class="lang-tray-inner"><button type="button" lang="tr" data-language="tr" aria-pressed="false">TR</button></span></span></div>
-      <span class="header-divider" aria-hidden="true"></span>
-      <button class="icon-button theme-button" id="theme-button" type="button" aria-label="Switch to dark theme" data-i18n-aria="masthead.switchDark" aria-pressed="false">
-        <svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.4A8.9 8.9 0 0 1 10.6 3a9 9 0 1 0 10.3 10.4Z"/></svg>
-      </button>
-    </div>
+  <a class="skip-link" href="#main" data-i18n="shell.skip">Skip to content</a>
+  <header class="topbar">
+    <button class="icon-button" id="menu-button" type="button" aria-label="Open menu" data-i18n-aria="shell.openMenu" aria-controls="rail" aria-expanded="false"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <span class="topbar-name">Slipdex</span>
+    <button class="icon-button" id="command-button-small" type="button" aria-label="Find anything" data-i18n-aria="shell.find"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-1.8 4.2L20 20"/></svg></button>
   </header>
   <div class="studio">
-    <button id="drawer-shade" class="drawer-shade" type="button" aria-label="Close workbench navigation" data-i18n-aria="masthead.closeNav" tabindex="-1" hidden></button>
-    <aside id="rail" class="rail" aria-label="Studio sidebar">
-      <div class="rail-head"><p class="rail-label eyebrow" data-i18n="masthead.workbenches">Workbenches</p><button id="rail-toggle" class="icon-button" type="button" aria-label="Collapse sidebar" data-i18n-aria="masthead.collapseSidebar" aria-controls="rail"><svg class="icon" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-12-4 4 4 4"/></svg></button></div>
-      <nav id="navigation" aria-label="Studio workbenches"></nav>
+    <button id="drawer-shade" class="drawer-shade" type="button" aria-label="Close menu" data-i18n-aria="shell.closeMenu" tabindex="-1" hidden></button>
+    <aside id="rail" class="rail" aria-label="Main menu" data-i18n-aria="shell.menu">
+      <div class="rail-head">
+        <button class="wordmark" id="home-button" type="button" aria-label="Slipdex, all cards" data-i18n-aria="shell.home">
+          <svg class="brand-mark" width="30" height="24" viewBox="0 0 30 24" aria-hidden="true"><path class="brand-back" d="M3 5.5V3a1.5 1.5 0 0 1 1.5-1.5h7L13 3.5h12.5A1.5 1.5 0 0 1 27 5v3H3Z"/><path class="brand-card" d="M1.5 8.5h27v13a1.5 1.5 0 0 1-1.5 1.5H3a1.5 1.5 0 0 1-1.5-1.5Z"/><path class="brand-rule" d="M1.5 12.5h27"/></svg>
+          <span class="nav-label">Slipdex</span>
+        </button>
+        <button id="rail-toggle" class="icon-button" type="button" aria-label="Collapse sidebar" data-i18n-aria="shell.collapse" aria-controls="rail"><svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+      </div>
+      <button class="rail-search" id="command-button" type="button" aria-keyshortcuts="Control+k Meta+k"><svg class="icon" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-1.8 4.2L20 20"/></svg><span class="nav-label" data-i18n="shell.find">Find anything</span><kbd class="nav-label" aria-hidden="true">Ctrl K</kbd></button>
+      <nav id="navigation" aria-label="Views" data-i18n-aria="shell.views"></nav>
       <div class="rail-footer">
-        <div class="connection"><span class="signal" id="mode-signal" aria-hidden="true"></span><span id="mode-label" data-i18n="masthead.openingWorkspace">Opening workspace</span></div>
-        <div class="rail-meta"><span id="release">v0.4.4</span><span id="rail-format">Studio</span></div>
+        <div class="connection" id="connection"><span class="signal" id="mode-signal" aria-hidden="true"></span><span class="nav-label" id="mode-label" data-i18n="shell.opening">Opening</span><span class="nav-label" id="release"></span></div>
+        <div class="rail-tools">
+          <div class="lang-switch" id="lang-switcher" role="group" aria-label="Interface language" data-i18n-aria="settings.interfaceLanguage"></div>
+          <button class="icon-button" id="theme-button" type="button" aria-label="Switch to dark theme" data-i18n-aria="shell.switchDark"></button>
+        </div>
       </div>
     </aside>
     <main id="main" tabindex="-1">
-      <div id="boot-loader" role="status"><span data-i18n="masthead.loading">Loading Slipdex Studio...</span></div>
-      <div class="privacy-banner" id="privacy-banner" hidden data-i18n="masthead.offRecordBanner">Off the record is active. Agent memory access is paused.</div>
+      <div id="boot-loader" role="status"><span data-i18n="shell.loading">Opening your cards</span></div>
+      <div class="notice notice-privacy" id="privacy-banner" hidden data-i18n="shell.offRecord">Off the record: agents cannot save memory right now.</div>
       <section id="boot-status" class="notice" role="status" hidden></section>
-      <section id="constellation" class="bench" aria-labelledby="constellation-title">
+      <section id="cards" class="bench" aria-labelledby="cards-title"></section>
+      <section id="review" class="bench" aria-labelledby="review-title" hidden></section>
+      <section id="agents" class="bench" aria-labelledby="agents-title" hidden></section>
+      <section id="map" class="bench" aria-labelledby="map-title" hidden>
         <header class="bench-heading">
           <div>
-            <p class="eyebrow path-label"><span aria-hidden="true"></span> <span data-i18n="atlas.eyebrow">MEMORY ATLAS</span></p>
-            <h1 id="constellation-title" data-i18n="atlas.title">Constellation</h1>
-            <p class="subtitle" data-i18n="atlas.subtitle">Trace what your agents remember, how it connects, and what makes it into context.</p>
+            <h1 id="map-title" data-i18n="map.title">Map</h1>
+            <p class="subtitle" id="map-totals"></p>
           </div>
-          <dl class="atlas-stats" id="atlas-stats" aria-label="Lineage totals"></dl>
+          <button class="button" id="canvas-export" type="button"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M5 15v5h14v-5"/></svg><span data-i18n="map.export">Export for Obsidian</span></button>
         </header>
-        <div class="bench-toolbar">
-          <div class="filter-strip" id="graph-filters" aria-label="Graph filters"></div>
-          <div class="toolbar-actions"><input id="graph-search" type="search" placeholder="Search nodes..." data-i18n-placeholder="atlas.searchNodes" aria-label="Search nodes..." data-i18n-aria="atlas.searchNodes">
-          <button class="button" id="canvas-export" type="button">
-            <svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M5 15v5h14v-5"/></svg>
-            <span data-i18n="atlas.exportCanvas">Export .canvas</span>
-          </button></div>
+        <div class="map-toolbar">
+          <div class="filter-strip" id="graph-filters" role="group" aria-label="Map filters" data-i18n-aria="map.filters"></div>
+          <input id="graph-search" type="search" placeholder="Highlight cards" data-i18n-placeholder="map.search" aria-label="Highlight cards" data-i18n-aria="map.search">
         </div>
-        <div class="atlas-layout">
-          <section class="panel graph-panel" aria-labelledby="graph-title">
-            <header class="panel-heading graph-heading">
-              <div class="panel-title"><svg class="icon" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 7 12 3m-12-3 5 11m7-8-7 8"/><circle cx="6" cy="7" r="2"/><circle cx="18" cy="10" r="2"/><circle cx="11" cy="18" r="2"/></svg><h2 id="graph-title" data-i18n="graph.title">Lineage map</h2></div>
-              <span class="technical graph-note" id="graph-note" data-i18n="atlas.allDomains">All domains</span>
-            </header>
-            <div class="graph-stage">
-              <canvas id="lineage" tabindex="0" aria-label="Interactive lineage map. Arrow keys select slips, Enter opens the selected slip, and plus or minus changes zoom." data-i18n="graph.canvasFallback">
-                The lineage map requires Canvas. Browse the same slips in the Slip Index.
-              </canvas>
-              <div class="graph-tools" aria-label="Map zoom">
-                <button class="icon-button" id="zoom-in" type="button" aria-label="Zoom in" data-i18n-aria="graph.zoomIn"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-                <button class="icon-button" id="zoom-out" type="button" aria-label="Zoom out" data-i18n-aria="graph.zoomOut"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-                <button class="icon-button" id="zoom-reset" type="button" aria-label="Fit map" data-i18n-aria="graph.fitMap"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
-                <button class="icon-button" id="graph-settings-toggle" type="button" aria-controls="graph-settings" aria-expanded="false" aria-label="Graph settings" data-i18n-aria="graph.settingsTitle"></button>
-              </div>
-              <section id="graph-settings" class="graph-popover" aria-labelledby="graph-settings-title" hidden></section>
-              <aside class="graph-readout" id="graph-readout" aria-label="Selected slip" hidden></aside>
-            </div>
-            <footer class="graph-footer">
-              <ul class="edge-key" aria-label="Lineage legend">
-                <li><i class="edge-mark supersedes" aria-hidden="true"></i><span data-i18n="graph.legendSupersedes">Supersedes</span></li>
-                <li><i class="edge-mark contradicts" aria-hidden="true"></i><span data-i18n="graph.legendContradicts">Contradicts</span></li>
-                <li><i class="edge-mark relates" aria-hidden="true"></i><span data-i18n="graph.legendRelates">Relates to</span></li>
-                <li><i class="edge-mark verified" aria-hidden="true"></i><span data-i18n="graph.legendVerified">Verified</span></li>
-              </ul>
-              <span class="technical" id="zoom-level">100%</span>
-            </footer>
-          </section>
-          <section class="panel pack-panel" aria-labelledby="pack-title">
-            <header class="panel-heading">
-              <div class="panel-title"><svg class="icon" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg><h2 id="pack-title" data-i18n="pack.title">Context Pack</h2></div>
-            </header>
-            <form id="pack-form" class="pack-body">
-              <label class="field"><span data-i18n="pack.queryLabel">Task or query</span><textarea id="pack-query" rows="2" maxlength="1000" required placeholder="What are you working on?" data-i18n-placeholder="pack.queryPlaceholder"></textarea></label>
-              <div class="budget-control">
-                <label for="pack-budget" data-i18n="pack.budgetLabel">Token budget</label>
-                <output id="pack-budget-value" class="technical" for="pack-budget">1,200</output>
-                <input id="pack-budget" type="range" min="200" max="4000" step="100" value="1200">
-                <div class="range-ends technical"><span>200</span><span>4,000</span></div>
-              </div>
-              <button class="button primary pack-run" id="pack-run" type="submit">
-                <svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7V5Z"/></svg>
-                <span data-i18n="pack.run">Run context pack</span>
-              </button>
-              <div class="pack-result" id="pack-result"></div>
-            </form>
-          </section>
+        <div class="panel graph-panel">
+          <div class="graph-stage">
+          <canvas id="lineage" tabindex="0" aria-label="Map of your cards" data-i18n-aria="map.canvas" data-i18n="map.canvasFallback">This browser cannot draw the map. All cards are in the list under Cards.</canvas>
+          <div class="graph-tools" role="group" aria-label="Map controls" data-i18n-aria="map.tools">
+            <button class="icon-button" id="zoom-in" type="button" aria-label="Zoom in" data-i18n-aria="graph.zoomIn"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button class="icon-button" id="zoom-out" type="button" aria-label="Zoom out" data-i18n-aria="graph.zoomOut"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <button class="icon-button" id="zoom-reset" type="button" aria-label="Fit map" data-i18n-aria="graph.fitMap"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+            <button class="icon-button" id="graph-settings-toggle" type="button" aria-controls="graph-settings" aria-expanded="false" aria-label="Graph settings" data-i18n-aria="graph.settingsTitle"></button>
+          </div>
+          <section id="graph-settings" class="graph-popover" aria-labelledby="graph-settings-title" hidden></section>
+          <aside class="graph-readout" id="graph-readout" aria-label="Selected card" data-i18n-aria="map.selected" hidden></aside>
+        </div>
+        <footer class="graph-footer">
+          <ul class="edge-key" aria-label="Kinds of links" data-i18n-aria="map.legend">
+            <li><i class="edge-mark supersedes" aria-hidden="true"></i><span data-i18n="graph.legendSupersedes">Supersedes</span></li>
+            <li><i class="edge-mark contradicts" aria-hidden="true"></i><span data-i18n="graph.legendContradicts">Contradicts</span></li>
+            <li><i class="edge-mark relates" aria-hidden="true"></i><span data-i18n="graph.legendRelates">Relates to</span></li>
+            <li><i class="edge-mark verified" aria-hidden="true"></i><span data-i18n="graph.legendVerified">Verified</span></li>
+          </ul>
+          <span class="muted" id="zoom-level">100%</span>
+        </footer>
         </div>
       </section>
-      <section id="slips" class="bench" aria-labelledby="slips-title" hidden></section>
       <section id="identity" class="bench" aria-labelledby="identity-title" hidden></section>
       <section id="vaults" class="bench" aria-labelledby="vaults-title" hidden></section>
       <section id="sessions" class="bench" aria-labelledby="sessions-title" hidden></section>
-      <section id="hygiene" class="bench" aria-labelledby="hygiene-title" hidden></section>
+      <section id="transfer" class="bench" aria-labelledby="transfer-title" hidden></section>
       <section id="settings" class="bench" aria-labelledby="settings-title" hidden></section>
     </main>
   </div>
   <dialog class="studio-dialog" id="dialog" aria-labelledby="dialog-title">
-    <div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-button" id="dialog-close" type="button" aria-label="Close dialog" data-i18n-aria="masthead.closeDialog"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+    <div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-button" id="dialog-close" type="button" aria-label="Close" data-i18n-aria="shell.close"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
     <div id="dialog-content"></div>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <script src="./i18n.js"></script>
   <script src="./demo-data.js"></script>
+  <script src="./client/core.js"></script>
+  <script src="./client/static-mode.js"></script>
+  <script src="./client/shell.js"></script>
+  <script src="./client/map.js"></script>
+  <script src="./client/cards.js"></script>
+  <script src="./client/edits.js"></script>
+  <script src="./client/agents.js"></script>
+  <script src="./client/identity.js"></script>
+  <script src="./client/vaults.js"></script>
+  <script src="./client/sessions.js"></script>
+  <script src="./client/transfer.js"></script>
+  <script src="./client/settings.js"></script>
+  <script src="./client/review.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

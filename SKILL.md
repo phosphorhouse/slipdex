@@ -21,6 +21,8 @@ slipdex recall "<query>" --domain <domain> --no-touch --json
 slipdex context-pack "<task>" --project <repo-slug> --budget 800 --json
 ```
 
+A hit marked `"match": "partial"` shares only some words with the question. Treat it as a hint, and try other words before you conclude that nothing is stored.
+
 Memory records what was true when it was saved. Check versions, paths and model names against the live system before relying on them. Use identity and schedule details only when they help the task.
 
 ## Save
@@ -49,18 +51,19 @@ slipdex supersede <old-id> "<new rule>" --domain <domain> --rationale "<why>"
 slipdex edit <id> --if-rev <current-rev> --text "<refined text>"
 ```
 
-An edit to a human-verified slip becomes a proposal for the user to review.
+An edit to a human-verified slip becomes a proposal for the user to review. An entry saved with `--ttl` leaves search and start-up once the time is over; `slipdex edit <id> --if-rev <rev> --ttl none` keeps it.
 
 Put a reusable procedure in the skill that owns it and a reproducible failure in a test. Slipdex keeps the private or project-specific observation.
 
 ## Handoffs and maintenance
 
 ```bash
-slipdex handoff save --project <repo-slug> --goal "<goal>" --summary "<state>" --done "A;B" --next "C;D"
+slipdex handoff save --project <repo-slug> --goal "<goal>" --summary "<state>" --done "A;B" --next "C;D" --blockers "E"
 slipdex handoff show --project <repo-slug>
 slipdex sync-board --team <slug> --dry-run --json
 slipdex compact --dry-run
 slipdex audit
+slipdex audit <file-or-folder>   # checks a rules file for secrets and weak entries
 ```
 
 Preview before applying `sync-board`, `compact`, `clean` or `audit --fix`. Clearing a vault is for the user to run.

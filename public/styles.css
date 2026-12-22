@@ -176,7 +176,7 @@ input[type="checkbox"] { width: 18px; height: 18px; flex: none; margin: 0; accen
 .switch input:checked::after { background: var(--accent-fg); transform: translateX(16px); }
 .switch input:disabled { opacity: 0.5; cursor: default; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.form-grid > .button, form.stack > .button { justify-self: start; }
+.form-grid > .button { justify-self: start; }
 .form-error { color: var(--danger); }
 .badge { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--secondary); font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
 .badge.good { color: var(--good); }
@@ -191,7 +191,7 @@ main > .notice { max-width: 1420px; margin: 0 auto 18px; }
 .command { justify-self: start; user-select: all; }
 .empty-state { display: grid; justify-items: start; gap: 10px; max-width: 56ch; padding: 28px 0; color: var(--secondary); }
 .empty-state strong { color: var(--ink); font: 600 1.1875rem/1.3 var(--label-face); }
-.panel > .button { justify-self: start; }
+.stack > .button { justify-self: start; }
 .panel { display: grid; gap: 14px; align-content: start; padding: 18px 20px 20px; border-radius: 4px; background: var(--paper); box-shadow: 0 1px 2px var(--shadow); }
 .foldout > summary { display: flex; align-items: center; gap: 8px; min-height: 38px; font-size: 0.9375rem; font-weight: 600; list-style: none; }
 .foldout > summary::-webkit-details-marker { display: none; }

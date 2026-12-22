@@ -2,6 +2,30 @@
 
 All notable changes to Slipdex are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Studio rebuilt around cards:** The first view lists all cards of every vault, newest first, next to one open card that answers whether it is still true, where it came from and whether agents use it. Review collects agent suggestions, contradictions, expired cards and lookalikes. "What agents see" shows the exact start-up summary and search answer. Map, personal details, vaults, sessions, import and export, and settings are under More. Former addresses (`#constellation`, `#slips`, `#hygiene`) still work.
+- **`GET /api/v1/cards` and `GET /api/v1/start-summary`:** A newest-first list over all readable vaults with filters, and the start-up summary of a project.
+- **"Both are right":** A pair of cards that only looks like a contradiction can be settled, and it does not come up again.
+- **`slipdex audit <file|folder>`:** Checks a rules file for secrets and weak entries.
+- **Recall fixture (`tests/fixtures`):** Loosely worded English and Turkish questions with expected answers.
+
+### Changed
+- **Search understands loosely worded questions:** Word forms, Turkish endings and common synonyms match. Hits that share only some words are marked `"match": "partial"` and limited in number.
+- **The Studio client is split into files under `public/client/`.** There is still no build step and no runtime dependency.
+
+### Fixed
+- Expired entries no longer appear in search, memory packs and the start-up summary.
+- The start-up summary shows newly pinned rules, the pack of the current project and the next step of the last handoff.
+- Audits, conflict checks and the suggestion inbox cover every readable vault, not only `engineering`.
+- A title that was made from the text follows a correction of the text.
+- Handoffs keep branch, summary, blockers and next steps.
+- Import of the older `brain.db` keeps project and state.
+- Import and export in Studio understand `~`, and a missing path gives a clear message.
+- Session files that name the tool or the title on each line are listed with them.
+- The JSON Canvas export contains the text of the cards.
+
 ## [0.4.4] - 2026-12-09
 
 ### Added

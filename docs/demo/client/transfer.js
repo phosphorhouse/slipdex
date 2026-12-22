@@ -1,0 +1,110 @@
+'use strict';
+
+// Bringing memory in from other tools and taking it out again.
+
+let discoveryPending = false;
+let discoveryError = '';
+
+async function discoverSources(force = false) {
+  if (mode !== 'live' || discoveryPending || (!force && (state.discoveredSources || discoveryError))) return;
+  discoveryPending = true;
+  discoveryError = '';
+  try { state.discoveredSources = (await api('/interop/discover')).sources; }
+  catch (error) { discoveryError = error.message; }
+  finally {
+    discoveryPending = false;
+    if (active === 'transfer') renderTransfer();
+  }
+}
+
+/** One sentence from an import, harvest or export report. */
+function reportSentence(report) {
+  const number = (...keys) => fmt.format(keys.map((key) => report[key]).find((value) => typeof value === 'number') ?? 0);
+  if (report.exportedCount != null) return t(report.dryRun ? 'transfer.wouldExport' : 'transfer.exported', { count: number('exportedCount'), path: report.targetPath || '' });
+  return t(report.dryRun ? 'transfer.wouldImport' : 'transfer.imported', {
+    count: number('imported', 'insertedCount'), same: number('deduplicated', 'deduplicatedCount'),
+  });
+}
+
+const reportBox = (report) => el('div', { className: 'notice', role: 'status' }, [
+  text(reportSentence(report)), ...all(report.warnings).slice(0, 5).map((warning) => text(warning, 'muted')),
+  foldout(t('transfer.details'), [preview(JSON.stringify(report, null, 2), t('transfer.details'))]),
+]);
+
+async function migrateSource(source, dryRun) {
+  requireWrite();
+  const vault = source.recommendedVault || 'engineering';
+  if (mode === 'live') {
+    const report = source.format === 'harvest' ? await api('/harvest', 'POST', { since: '30d', dryRun })
+      : await api('/interop/import', 'POST', { sourcePath: source.path, format: source.format, vault, dryRun });
+    sourceReport = { ...report, dryRun, sourceId: source.id };
+  } else {
+    const existing = staticSlips().some((slip) => slip.origin?.externalRef === source.id);
+    if (!dryRun && !existing) newStaticSlip({ vault, kind: 'fact', domain: 'interop', actor: 'human',
+      title: source.label, text: 'Demo import from ' + source.path, tags: [source.format] },
+      { sourceActor: 'import', sourceHarness: source.tool, externalRef: source.id });
+    sourceReport = { sourceId: source.id, dryRun, imported: existing ? 0 : 1, deduplicated: existing ? 1 : 0 };
+  }
+  if (!dryRun) await refreshMemory();
+  if (active === 'transfer') renderTransfer();
+}
+
+/** Names of the usual places. Folders and projects keep the name they have on the computer. */
+function sourceName({ id, tool, label }) {
+  const place = /^(?:claude|codex|opencode|antigravity|cursor)-(global|workspace)$/.exec(id)?.[1];
+  if (place) return t(place === 'global' ? 'source.rules' : 'source.workspace', { tool: toolName(tool) });
+  return id === 'harvest-sessions' ? t('source.sessions') : label;
+}
+
+function sourceRow(source) {
+  const name = sourceName(source);
+  return el('article', { className: 'review-row' }, [
+    el('div', {}, [el('h3', { text: name }), source.format !== 'harvest' && text(source.path, 'muted')]),
+    source.format === 'legacy-db' ? el('pre', { className: 'command', text: 'slipdex migrate-v1 --source ' + source.path }) : el('div', { className: 'actions' }, [
+      action(t('transfer.preview'), () => migrateSource(source, true), { ariaLabel: t('transfer.preview') + ': ' + name }),
+      action(t('transfer.import'), () => migrateSource(source, false), { ariaLabel: t('transfer.import') + ': ' + name }),
+    ]),
+    sourceReport?.sourceId === source.id && reportBox(sourceReport),
+  ]);
+}
+
+function renderTransfer() {
+  const sources = all(state.discoveredSources);
+  const searching = mode === 'live' && !state.discoveredSources && !discoveryError;
+  const direction = bridgeReport?.direction || 'export';
+  $('transfer').replaceChildren(
+    heading('transfer', t('nav.transfer'), t('transfer.subtitle')),
+    el('div', { className: 'split' }, [
+      panel(t('transfer.found'), [
+        text(t('transfer.foundHelp'), 'muted'),
+        discoveryError && text(discoveryError, 'form-error'),
+        ...(sources.length ? firstFew(sources.map(sourceRow), 6) : [empty(t(searching ? 'transfer.searching' : 'transfer.noneFound'))]),
+        mode === 'live' && action(t('transfer.searchAgain'), () => discoverSources(true), { className: 'quiet' }),
+      ]),
+      panel(t('transfer.files'), [
+        form([
+          field(t('transfer.direction'), select('direction', [['export', t('transfer.out')], ['import', t('transfer.in')]], direction)),
+          field(t('transfer.format'), select('format', adapters.map((name) => [name, t('format.' + name)]), bridgeReport?.format || 'obsidian')),
+          field(t('card.vault'), select('vault', vaultNames().map((name) => [name, vaultLabel(name)]), bridgeReport?.vault || 'engineering')),
+          field(t('transfer.path'), input('targetPath', bridgeReport?.path || './slipdex-export', { required: true, maxlength: 260, spellcheck: 'false' })),
+          el('div', { className: 'span-all' }, check('dryRun', t('transfer.dryRun'), true)),
+          el('div', { className: 'span-all' }, check('includeSharedProfile', t('transfer.withProfile'), false)),
+        ], async (data) => {
+          const [name, format, vault] = ['direction', 'format', 'vault'].map((key) => data.get(key));
+          const path = clean(data.get('targetPath'));
+          const dryRun = data.has('dryRun');
+          if (!dryRun) requireWrite();
+          const result = mode !== 'live' ? { dryRun: true, demo: true,
+            ...(name === 'export' ? { exportedCount: staticSlips().filter((slip) => vaultOf(slip) === vault && statusOf(slip) === 'active').length, targetPath: path } : { imported: 0 }) }
+            : name === 'export' ? await api('/interop/export', 'POST', { targetPath: path, format, vault, includeSharedProfile: data.has('includeSharedProfile'), dryRun })
+              : await api('/interop/import', 'POST', { sourcePath: path, format, vault, dryRun });
+          bridgeReport = { ...result, direction: name, format, vault, path };
+          if (name === 'import' && !dryRun && mode === 'live') await refreshMemory();
+          renderTransfer();
+        }, t('transfer.run')),
+        bridgeReport && reportBox(bridgeReport),
+        mode === 'static' && text(t('transfer.demoOnly'), 'muted'),
+      ]),
+    ]),
+  );
+}

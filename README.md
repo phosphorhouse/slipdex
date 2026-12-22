@@ -26,23 +26,15 @@ Flat Markdown memory files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) grow noisy fa
 No cloud accounts. No vector-DB daemons. Zero npm runtime packages.
 
 <p align="center">
-  <img src="./assets/studio-constellation.webp" alt="Slipdex Studio dark mode showing the calm Constellation lineage map with hover spotlight and live Context-Pack token budget simulator" width="100%" />
+  <img src="./assets/studio-cards.webp" alt="Slipdex Studio: a list of memory cards, newest first, next to one open card that says whether it is still true, where it came from and whether agents use it" width="100%" />
   <br />
-  <sub>Local Visual Studio (<code>127.0.0.1</code>): calm Constellation lineage map with 1-hop hover spotlight and live <code>Context-Pack</code> token budget simulator (<a href="https://phosphorhouse.github.io/slipdex/demo/">try interactive demo in browser</a>).</sub>
+  <sub>Studio runs on <code>127.0.0.1</code>. Each card says whether it is still true, where it came from and whether agents use it (<a href="https://phosphorhouse.github.io/slipdex/demo/">try the demo in the browser</a>).</sub>
 </p>
 
 <p align="center">
-  <img src="./assets/studio-vaults.webp" alt="Slipdex Studio Vaults and Leases workbench showing per-vault isolation, temporary session leases, and encrypted write-only sealed journal" width="100%" />
+  <img src="./assets/studio-review.webp" alt="Slipdex Studio Review: suggestions from agents, details about the owner and cards that contradict each other, each with buttons to decide" width="100%" />
   <br />
-  <sub>Multi-vault access policies, temporary out-of-band session leases with live TTL countdowns, and the write-while-locked <code>sealed-journal</code>.</sub>
-</p>
-
-<p align="center">
-  <a href="./assets/slipdex-launch.mp4">
-    <img src="./assets/slipdex-preview.gif" alt="Slipdex walkthrough showing Studio constellation, revision history slider, and CLI capture" width="100%" />
-  </a>
-  <br />
-  <sub>Walkthrough: multi-vault Studio, revision history slider, and CLI capture (<a href="./assets/slipdex-launch.mp4">60fps MP4 with audio</a>).</sub>
+  <sub>Review collects what needs your decision: suggestions from agents, cards that contradict each other and cards whose time limit has passed.</sub>
 </p>
 
 ---
@@ -56,7 +48,7 @@ No cloud accounts. No vector-DB daemons. Zero npm runtime packages.
 - **Historical Session Harvester (`slipdex harvest`):** Scans local transcripts across Antigravity, Codex, Claude Code, and OpenCode to extract recurring preferences, root-cause fixes, and architectural decisions with `BRAIN-001` secret scrubbing and 100% provenance idempotency (plus `--agent-pack` / `--apply-pack`).
 - **Anti-Self-Lobotomy Revision Lineage:** Append-only `memory_revisions` and `origins` tables guarded by SQLite `BEFORE UPDATE` / `BEFORE DELETE` triggers. Agent edits targeting `human_verified = 1` or `legacy_locked = 1` slips open reviewable diff proposals in `memory_proposals` instead of mutating head directly.
 - **Consent-First Identity Card & X25519 Sealed Journal:** 11-field profile card (`name`, `role`, `routine`, `focus`, `email`, `age`, `timezone`, `location`, `handles`, `languages`, `hardware`) encrypted at rest (`scrypt` + `ChaCha20-Poly1305`) where newly heard routines/roles queue as pending candidates until human approval, paired with a `write-only` `sealed-journal` (`X25519` + `HKDF-SHA256` + `ChaCha20-Poly1305`).
-- **Obsidian-Inspired Liquid-Glass Studio (`EN` / `TR`, Collapsible Sidebar, `0 MB` Idle RAM):** Organic force-directed Lineage Map with live drag physics, configurable Liquid Glass / Minimal / Rings orb styles, 1-hop neighborhood glow, collapsible icon rail, full English & Turkish interface, dedicated **Settings** (`Temizle` / `Tümden Temizle` with automatic safety backup), **1-Click Migration** from Claude/Codex/Grok Build (Cursor)/OpenCode/Obsidian/Sessions, and **Doctor Auto-Fix + Copyable Agent Fix Prompt**. Native OS shortcut (`Slipdex Studio.lnk` + `.ico` on Windows without console flash, `.desktop` on Linux, `.app` on macOS) reuses a running instance in `< 150 ms` and shuts down cleanly after `--idle-timeout` (default `30m`).
+- **Studio for the owner (English and Turkish, light and dark, 375 px phones to wide screens):** **Cards** lists everything your agents remember, newest first, with search and filters across all vaults. You can correct, replace, pin, archive or confirm a card and bring back any earlier version. **Review** collects agent suggestions, contradictions and expired cards. **What agents see** shows the exact start-up summary and the answer to a question. The link map, personal details, vaults and access, sessions, import and export, and settings are under **More**. The desktop shortcut (`.lnk` on Windows, `.desktop` on Linux, `.app` on macOS) reuses a running Studio, which stops by itself after `--idle-timeout` (default `30m`).
 
 ---
 
@@ -209,7 +201,7 @@ Default data root (override with `SLIPDEX_HOME` or `--data-dir`):
 | `slipdex edit <id> --if-rev <N>` | CAS revision edit; creates a pending proposal when an agent targets a locked slip. |
 | `slipdex undo <id> --to-rev <R> --if-rev <N>` | Restore revision `R` as a new head revision `N + 1` without deleting history. |
 | `slipdex supersede <oldId> ...` | Mark old slip `superseded`, insert replacement, and record a `supersedes` edge. |
-| `slipdex recall <query>` | Ranked FTS5 + RRF search (`--no-touch` disables `hit_count` updates). |
+| `slipdex recall <query>` | Ranked FTS5 + RRF search in English and Turkish. Hits marked `"match": "partial"` share only some words with the question. `--no-touch` disables `hit_count` updates. |
 | `slipdex context-pack <query>` | Balanced sub-budget pack (`sharedProfile`, `preferences`, `gotchas`, `decisionsAndPatterns`). |
 | `slipdex proposals list\|approve\|reject` | Inspect and decide pending agent proposals with stale `base_rev` and review fingerprint protection. |
 | `slipdex profile show\|enable\|disable\|set\|share\|set-passphrase\|decide` | Manage the 11-field Personal Identity Card (`name`, `role`, `routine`, `focus`, ...), encryption, and pending candidates. |
@@ -219,8 +211,8 @@ Default data root (override with `SLIPDEX_HOME` or `--data-dir`):
 | `slipdex sessions list\|show\|distill\|harvest` / `slipdex fork` | Browse local harness sessions, distill/harvest turns, or compile Turn `#N` Fork Capsules. |
 | `slipdex import` / `slipdex export` | Run 2-way sync across all 8 ecosystem adapters (`--dry-run` supported). |
 | `slipdex ui` (alias `studio`) | Start or reuse hardened `127.0.0.1` Visual Studio (`--singleton`, `--idle-timeout`, `--demo`). |
-| `slipdex export-static <dir>` | Emit a static, CSP-clean studio bundle (`index.html`, `styles.css`, `app.js`, `demo-data.js`). |
-| `slipdex audit [--fix\|--prompt]` / `slipdex audit-stale` / `slipdex doctor` | Run `BRAIN-001..009` hygiene checks (including tentative/expired decision overlaps), deterministic safe auto-fixes (`--fix`), copyable agent fix prompt (`--prompt`), pack-aware stale checks, and SQLite health checks. |
+| `slipdex export-static <dir>` | Emit a static, CSP-clean studio bundle (`index.html`, `styles.css`, `app.js`, `i18n.js`, `client/`, `demo-data.js`) that also opens from a folder. |
+| `slipdex audit [file\|folder] [--fix\|--prompt]` / `slipdex audit-stale` / `slipdex doctor` | Run `BRAIN-001..009` hygiene checks (including tentative/expired decision overlaps), deterministic safe auto-fixes (`--fix`), copyable agent fix prompt (`--prompt`), pack-aware stale checks, and SQLite health checks. |
 | `slipdex interop discover` / `slipdex clean --scope cache\|stale\|vault\|all` | Auto-detect local Claude/Codex/Grok Build (Cursor)/OpenCode/Obsidian memory sources for 1-click migration, or run safe cache cleanup / confirmed backup-first reset. |
 | `slipdex migrate-v1 [legacy-brain.db]` | Snapshot via `VACUUM INTO` and migrate or merge (`--merge`) legacy v1.1 stores losslessly (`brain` shim included). |
 | `slipdex setup --client <name>` / `slipdex --mcp` | Merge MCP config with `.bak` backup or launch the 6-tool JSON-RPC 2.0 stdio server. |
