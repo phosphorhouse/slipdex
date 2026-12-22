@@ -1838,8 +1838,8 @@ export function createSlipdexStore(opts = {}) {
     if (actor === 'human' || actor === 'legacy' || actor === 'import') {
       return { allowed: true };
     }
-    if (row.mode === 'on-demand' && operation === 'read' && !explicitVault) {
-      return { allowed: false, reason: 'on-demand vault requires explicit --vault' };
+    if ((row.mode === 'on-demand' || row.encryption_tier !== 'open') && operation === 'read' && !explicitVault) {
+      return { allowed: false, reason: 'This vault is not open and requires explicit --vault' };
     }
     if (row.encryption_tier === 'open') {
       if (leaseManager && typeof leaseManager.checkAccess === 'function' && (row.mode === 'on-demand' || row.mode === 'write-only')) {
@@ -2123,7 +2123,7 @@ export function createSlipdexStore(opts = {}) {
         const projRow = byName.get(projName);
         if (projRow && projRow.store_kind === 'text') {
           const access = checkVaultLease(projRow, {
-            explicitVault: true,
+            explicitVault,
             operation,
             actor,
             sessionId,
@@ -2142,7 +2142,8 @@ export function createSlipdexStore(opts = {}) {
    * The one place that decides what a caller sees without naming a vault. A person sees every text vault.
    * An agent sees the open vaults, and of the open project vaults only the
    * projects it works in (`project`, or `ctx.projects`). Every list, audit and overview must ask here.
-   * An on-demand vault stays out even with a lease: an agent has to name it (`--vault`).
+   * An on-demand or gated vault stays out even with a lease: an agent has to name it (`--vault`), and
+   * a project, named or found from the folder, does not count as that.
    * `authorizeVaults` without a name is narrower: `engineering` and the named project.
    */
   function readableVaults(ctx = {}, { project } = {}) {
@@ -5753,7 +5754,6 @@ export function createSlipdexStore(opts = {}) {
 
     for (const v of authorized) {
       const readOnly = otr || !vaultRwHandles.has(v.vaultId);
-      const explicitV = Boolean(vault) || Boolean(project && v.name === boundProjectVault);
       const entries = queryVaultRanked(v, query, {
         kind,
         domain,
@@ -5762,7 +5762,7 @@ export function createSlipdexStore(opts = {}) {
         includeExpired,
         verified,
         readOnly,
-        explicitVault: explicitV,
+        explicitVault: Boolean(vault),
         ctx: { actor, sessionId: ctx.sessionId },
         perVaultLimit: Math.max(safeLimit * 2, 24),
         now,
@@ -5839,13 +5839,12 @@ export function createSlipdexStore(opts = {}) {
 
     for (const v of authorized) {
       const readOnly = otr || !vaultRwHandles.has(v.vaultId);
-      const explicitV = Boolean(vault) || Boolean(project && v.name === boundProjectVault);
       const ranked = queryVaultRanked(v, query, {
         domain,
         files,
         includeSuperseded,
         readOnly,
-        explicitVault: explicitV,
+        explicitVault: Boolean(vault),
         ctx: { actor, sessionId: ctx.sessionId },
         perVaultLimit: 80,
         now,
@@ -5858,7 +5857,7 @@ export function createSlipdexStore(opts = {}) {
       const pinnedExtras =
         withAuthorizedVaultRead(
           v,
-          { readOnly, explicitVault: explicitV, ctx: { actor, sessionId: ctx.sessionId }, throwOnDeny: false },
+          { readOnly, explicitVault: Boolean(vault), ctx: { actor, sessionId: ctx.sessionId }, throwOnDeny: false },
           (db, effV) => {
             const rows = db
               .prepare(
@@ -6385,7 +6384,7 @@ export function createSlipdexStore(opts = {}) {
         v,
         {
           readOnly,
-          explicitVault: explicitVaultFlag || Boolean(project && v.name === `project:${slugifyProject(project)}`),
+          explicitVault: explicitVaultFlag,
           ctx: { actor, sessionId: ctx.sessionId },
           throwOnDeny: false,
         },

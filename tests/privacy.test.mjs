@@ -324,3 +324,33 @@ test('the Studio demo reads and writes only its own sample folder', async (t) =>
     sealedStore.close();
   }
 });
+
+const gatedPolicy = { mode: 'on-demand', encryptionTier: 'gated' };
+
+test('a project vault that is not open needs its name, also with a lease and inside its own folder', (t) => {
+  for (const policy of [gatedPolicy, { mode: 'on-demand', encryptionTier: 'open' }, { mode: 'read-write', encryptionTier: 'gated' }]) {
+    const { folder, dataDir, store, leaseManager } = openStore(t);
+    store.ensureVault('project:shop', policy, human);
+    const pinned = store.rememberSlip({ vault: 'project:shop', text: 'Mercury token of the shop', pinned: true }, human).slip;
+    store.rememberSlip({ text: 'Mercury is a planet' }, human);
+    leaseManager.grantLease({ vault: 'project:shop', sessionId: '*', reason: 'test', ttlMs: 600_000 });
+    fs.writeFileSync(path.join(folder, 'package.json'), '{"name":"shop"}');
+    const label = JSON.stringify(policy);
+    for (const options of [{ ctx: inShop }, { ctx: agent, project: 'shop' }]) {
+      const views = [
+        store.recallSlips('Mercury token', { ...options, noTouch: true }), store.buildContextPack('Mercury token', options), store.getTaxonomy(options),
+        store.getStats(options), store.getGraph(options), store.runAudit(options), buildMemoryRadar({ store, cwd: folder, ...options }),
+      ];
+      for (const view of views) assert.doesNotMatch(JSON.stringify(view), /token of the shop|"project:shop"/, label);
+    }
+    for (const command of [['recall', 'Mercury token', '--no-touch'], ['context-pack', 'Mercury token'], ['radar'], ['taxonomy']]) {
+      const { stdout } = spawnSync(process.execPath, [BIN, ...command, '--json', '--data-dir', dataDir], {
+        cwd: folder, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: dataDir, USERPROFILE: dataDir },
+      });
+      assert.ok(stdout.includes('{'), command[0]);
+      assert.doesNotMatch(stdout, /token of the shop/, `${label} ${command[0]}`);
+    }
+    assert.deepEqual(recalled(store, 'Mercury token', { vault: 'project:shop' }), ['Mercury token of the shop'], label);
+    assert.equal(store.getSlip('project:shop', pinned.id, inShop).slip.id, pinned.id);
+  }
+});
