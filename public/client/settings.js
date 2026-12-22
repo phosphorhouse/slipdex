@@ -3,91 +3,94 @@
 // Settings and cleanup.
 
 const installPrompt = 'Install https://github.com/phosphorhouse/slipdex globally with npm install -g git+https://github.com/phosphorhouse/slipdex.git and run slipdex init';
-const openVaults = () => all(state.vaults).filter(v => !['personal-profile', 'sealed-journal'].includes(v.name) &&
-  v.mode === 'read-write' && v.encryptionTier === 'open' && !v.locked).map(v => v.name);
+const openVaults = () => all(state.vaults).filter((vault) => !['personal-profile', 'sealed-journal'].includes(vault.name) &&
+  vault.mode === 'read-write' && vault.encryptionTier === 'open' && !vault.locked).map((vault) => vault.name);
 
 async function runCleanup(options) {
   requireWrite();
   cleanReport = mode === 'live' ? await api('/maintenance/clean', 'POST', options) : simulateCleanup(options);
   if (!options.dryRun) {
-    selectedSlip = slipDetails = pack = null;
-    slipTagList = null;
-    slipDetailVersion++;
-    if (mode === 'live') {
-      await hydrate();
-      state.graph = normalizeGraph(state.graph);
-      await loadIndex();
-    } else slipItems = listStaticSlips();
-    renderPack();
-    rebuildGraph();
+    selectedCard = cardDetails = null;
+    cardDetailVersion++;
+    if (mode === 'live') state.leases = all((await api('/leases')).leases);
+    await refreshMemory();
   }
   renderSettings();
-  notify(options.dryRun ? localText('Cleanup preview ready.', 'Temizlik önizlemesi hazır.') : localText('Cleanup complete.', 'Temizlik tamamlandı.'));
+  $('clean-report')?.focus();
+}
+
+function cleanupPanel() {
+  const writable = mode === 'live' || mode === 'static';
+  const vaults = openVaults();
+  const vault = select('cleanVault', vaults.map((name) => [name, vaultLabel(name)]), vaults[0], { disabled: !vaults.length });
+  const scope = select('cleanScope', [['cache', t('clean.cache')], ['stale', t('clean.stale')]], 'cache');
+  const confirmation = input('confirmReset', '', { autocomplete: 'off', spellcheck: 'false' });
+  const backup = check('createBackup', t('clean.backup'), true);
+  const reset = action(t('clean.reset'), async () => {
+    if (confirmation.value === 'RESET') await runCleanup({ scope: 'all', createBackup: backup.querySelector('input').checked, confirmReset: true });
+  }, { className: 'danger', disabled: true });
+  confirmation.addEventListener('input', () => { reset.disabled = !writable || confirmation.value !== 'RESET'; });
+  const count = cleanReport?.affectedSlips ?? cleanReport?.archivedCount ?? 0;
+  return panel(t('clean.title'), [
+    cleanReport && el('div', { className: 'notice', id: 'clean-report', role: 'status', tabindex: '-1' }, [
+      text(t(cleanReport.dryRun ? 'clean.wouldChange' : 'clean.changed', { count: fmt.format(count) })),
+      cleanReport.backupDir && text(t('clean.backupAt', { path: cleanReport.backupDir }), 'muted'),
+      foldout(t('transfer.details'), [preview(JSON.stringify(cleanReport, null, 2), t('transfer.details'))]),
+    ]),
+    foldout(t('clean.tidy'), [
+      text(t('clean.tidyHelp'), 'muted'), field(t('clean.what'), scope),
+      el('div', { className: 'actions' }, [
+        action(t('clean.preview'), () => runCleanup({ scope: scope.value, dryRun: true }), { disabled: !writable }),
+        action(t('clean.run'), () => runCleanup({ scope: scope.value, dryRun: false }), { disabled: !writable }),
+      ]),
+    ], { open: true }),
+    foldout(t('clean.oneVault'), [
+      text(t('clean.oneVaultHelp'), 'muted'), field(t('card.vault'), vault),
+      button(t('clean.archiveAll'), () => {
+        const name = vault.value;
+        modal(t('clean.oneVault'), el('div', { className: 'stack' }, [
+          text(t('clean.archiveAllAsk', { vault: vaultLabel(name) })),
+          el('div', { className: 'actions' }, [action(t('clean.archiveAll'), async () => {
+            await runCleanup({ scope: 'vault', vault: name });
+            closeModal();
+          }, { className: 'danger' }), button(t('form.cancel'), closeModal)]),
+        ]));
+      }, { disabled: !writable || !vaults.length }),
+    ]),
+    foldout(t('clean.everything'), [text(t('clean.everythingHelp'), 'muted'), backup, field(t('clean.typeReset'), confirmation), reset]),
+  ]);
 }
 
 function renderSettings() {
   const languages = [['en', 'English'], ['tr', 'Türkçe']];
-  const choose = (label, key, options, value, change) => field(t(label), select(key, options, value, {
-    onchange: e => change(e.target.value),
-  }));
-  const toggle = (key, label, value, change) => check(key, t(label), value, { switch: true, change: e => change(e.target.checked) });
-  const vaults = openVaults();
-  const vault = select('cleanVault', vaults, vaults[0], { disabled: !vaults.length });
-  const scope = select('cleanScope', [['cache', localText('Cache', 'Önbellek')], ['stale', localText('Stale entries', 'Eski kayıtlar')]], 'cache');
-  const writable = mode === 'live' || mode === 'static';
-  const confirmation = input('confirmReset', '', { autocomplete: 'off', spellcheck: 'false' });
-  const backup = check('createBackup', t('clean.backupBeforeReset'), true);
-  const reset = action(t('clean.fullResetAction'), async () => {
-    if (confirmation.value !== 'RESET') return;
-    await runCleanup({ scope: 'all', createBackup: backup.querySelector('input').checked, confirmReset: true });
-  }, { className: 'danger-button', disabled: true });
-  confirmation.addEventListener('input', () => { reset.disabled = !writable || confirmation.value !== 'RESET'; });
-  const danger = panel(t('clean.fullResetTitle'), [
-    text(localText('Clears all open vaults. Your identity card and sealed journal are preserved.', 'Tüm açık kasaları temizler. Kimlik kartınız ve mühürlü günlüğünüz korunur.')),
-    backup, field(t('clean.typeResetConfirm'), confirmation), reset,
-  ], 'lock');
-  danger.classList.add('danger-zone');
-  $('settings').replaceChildren(heading('settings', t('settings.eyebrow'), t('settings.title'), t('settings.subtitle')),
-    el('div', { className: 'split settings-layout' }, [
-      el('div', { className: 'stack' }, [
-        panel(t('settings.languageAppearance'), [
+  const choose = (label, key, options, value, change) => field(t(label), select(key, options, value, { onchange: (event) => change(event.target.value) }));
+  const toggle = (key, label, value, change) => check(key, t(label), value, { switch: true, change: (event) => change(event.target.checked) });
+  $('settings').replaceChildren(
+    heading('settings', t('nav.settings'), t('settings.subtitle')),
+    el('div', { className: 'split' }, [
+      el('div', { className: 'panels' }, [
+        panel(t('settings.look'), [
           choose('settings.interfaceLanguage', 'uiLanguage', languages, uiLang, setLanguage),
-          choose('settings.theme', 'theme', [['light', t('settings.themeLight')], ['dark', t('settings.themeDark')]], document.documentElement.dataset.theme, toggleTheme),
+          choose('settings.theme', 'theme', ['system', 'light', 'dark'].map((name) => [name, t('settings.theme.' + name)]), themeChoice(), setTheme),
           toggle('compactSidebar', 'settings.compactSidebar', preferences.compactSidebar, setCompact),
-          toggle('reducedMotion', 'settings.reducedMotion', motionReduced(), value => {
-            rememberPrefs({ reducedMotion: value }); applyAppearance();
+          toggle('reducedMotion', 'settings.reducedMotion', reducedMotion(), (value) => {
+            rememberPrefs({ reducedMotion: value });
+            applyAppearance();
           }),
-        ], 'settings'),
-        panel(t('settings.agentMemory'), [
-          choose('settings.memoryStorageLanguage', 'memoryLanguage', [...languages, ['native', localText('Native language', 'Özgün dil')]], preferences.memoryLanguage, value => rememberPrefs({ memoryLanguage: value }, true)),
-          toggle('packAutoSync', 'settings.autoSyncPacks', preferences.packAutoSync !== false, value => rememberPrefs({ packAutoSync: value }, true)),
-        ], 'slips'),
-        panel(t('settings.shareFriend'), [preview(installPrompt, t('settings.shareFriend')), action(t('settings.copyInstallPrompt'), () => copy(installPrompt), { icon: 'copy' })], 'fork'),
-      ]),
-      el('div', { className: 'stack' }, [
-        panel(t('clean.cacheTitle'), [text(localText('Preview expired cache entries or archive unpinned slips unused for 90 days.', 'Süresi dolan önbelleği önizleyin veya 90 gündür kullanılmayan sabitlenmemiş kayıtları arşivleyin.')),
-          field(t('vaults.scope'), scope), el('div', { className: 'actions' }, [
-            action(t('clean.previewClean'), () => runCleanup({ scope: scope.value, dryRun: true }), { disabled: !writable }),
-            action(t('clean.runClean'), () => runCleanup({ scope: scope.value, dryRun: false }), { disabled: !writable }),
-          ])], 'health'),
-        panel(t('clean.singleVaultTitle'), [field(t('slips.filterVault'), vault),
-          button(t('clean.runClean'), () => {
-            const name = vault.value;
-            modal(t('clean.singleVaultTitle'), el('div', { className: 'stack' }, [
-              text(localText('Archive all active slips in ', 'Tüm etkin kayıtların arşivleneceği kasa: ') + name + '?'),
-              el('div', { className: 'actions' }, [button(t('slips.cancel'), closeModal), action(t('clean.runClean'), async () => {
-                await runCleanup({ scope: 'vault', vault: name }); closeModal();
-              }, { className: 'danger-button' })]),
-            ]));
-          }, { disabled: !writable || !vaults.length })], 'lock'),
-        danger,
-        cleanReport && panel(localText('Cleanup report', 'Temizlik raporu'), [
-          text(localText(cleanReport.dryRun ? 'Affected slips in preview' : 'Slips affected', 'Etkilenen kayıt sayısı') +
-            ': ' + fmt.format(cleanReport.affectedSlips ?? cleanReport.archivedCount ?? 0)),
-          cleanReport.backupDir && mono(cleanReport.backupDir),
-          el('details', {}, [el('summary', { text: localText('Report details', 'Rapor ayrıntıları') }),
-            preview(JSON.stringify(cleanReport, null, 2), t('clean.cacheTitle'))]),
+        ]),
+        panel(t('settings.memory'), [
+          choose('settings.memoryLanguage', 'memoryLanguage', [...languages, ['native', t('settings.nativeLanguage')]], preferences.memoryLanguage,
+            (value) => rememberPrefs({ memoryLanguage: value }, true)),
+          text(t('settings.memoryLanguageHelp'), 'muted'),
+          toggle('packAutoSync', 'settings.packs', preferences.packAutoSync !== false, (value) => rememberPrefs({ packAutoSync: value }, true)),
+          text(t('settings.packsHelp'), 'muted'),
+        ]),
+        panel(t('settings.share'), [
+          text(t('settings.shareHelp'), 'muted'), preview(installPrompt, t('settings.share')),
+          action(t('agents.copy'), () => copy(installPrompt), { icon: 'copy' }),
         ]),
       ]),
-    ]));
+      cleanupPanel(),
+    ]),
+  );
 }

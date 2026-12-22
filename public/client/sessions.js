@@ -15,24 +15,27 @@ async function selectSession(sessionRef) {
   } else {
     const staticMap = state.sessionTimelines || {};
     const found = staticMap[sessionRef] || all(state.sessions).find((item) => item.sessionId === sessionRef);
-    if (!found) throw new Error(localText("Session timeline is unavailable in this workspace.", "Bu çalışma alanında oturum zaman çizelgesi yok."));
+    if (!found) throw new Error(t('error.notInDemo'));
     timeline = found.turns ? found : { ...found, turns: [] };
   }
-  if (active === 'sessions') renderSessions();
+  if (active !== 'sessions') return;
+  renderSessions();
+  $('session-title')?.focus({ preventScroll: !twoPanes() });
+  if (!twoPanes()) window.scrollTo(0, 0);
 }
 
 function distillDialog(sessionData, turn) {
   const defaultText = clean(turn.textPreview || turn.summary || '');
-  modal(localText('Distill Turn #' + turn.turnIndex + ' to slip', 'Tur #' + turn.turnIndex + ' kaydını oluştur'), form([
-    el('p', { className: 'technical span-all', text: sessionData.harness + ' / ' + sessionData.sessionId + ' / turn #' + turn.turnIndex }),
-    field(t('slips.fieldTitle'), input('title', clean(turn.summary).slice(0, 96), { maxlength: 96, required: true, autofocus: true }), true),
-    field(t('slips.fieldText'), area('text', defaultText.length >= 15 ? defaultText : defaultText + ' (distilled session insight)', { rows: 4, required: true, minlength: 3, maxlength: 8000 }), true),
-    field(t('slips.filterVault'), select('vault', vaultNames(), 'engineering')),
-    field(t('slips.filterKind'), select('kind', kinds, 'decision')),
-    field(t('slips.filterDomain'), input('domain', 'general', { maxlength: 64, required: true })),
-    field(t('slips.fieldTags'), input('tags', sessionData.harness, { placeholder: localText("Comma-separated tags", "Virgülle ayrılmış etiketler") })),
-    field(localText("Fix (optional)", "Çözüm (isteğe bağlı)"), input('fix', '', { maxlength: 2000 }), true),
-    field(localText("Rationale (optional)", "Gerekçe (isteğe bağlı)"), input('rationale', '', { maxlength: 2000 }), true),
+  modal(t('sessions.toCard'), form([
+    el('p', { className: 'muted span-all', text: (toolName(sessionData.harness) || sessionData.harness) + ', ' + t('card.turn', { n: turn.turnIndex }) }),
+    field(t('card.title'), input('title', titleRepeatsText(turn.summary, defaultText) ? '' : clean(turn.summary), { maxlength: 96, placeholder: t('form.titleHelp') }), true),
+    field(t('card.text'), area('text', defaultText, { autofocus: true, rows: 4, required: true, minlength: 3, maxlength: 8000 }), true),
+    field(t('card.vault'), select('vault', vaultNames().map((name) => [name, vaultLabel(name)]), 'engineering')),
+    field(t('card.kind'), select('kind', kinds, 'decision')),
+    field(t('card.subject'), input('domain', 'general', { maxlength: 64, required: true })),
+    field(t('card.tags'), input('tags', sessionData.harness, { placeholder: t('form.commas') })),
+    field(t('form.fix'), input('fix', '', { maxlength: 2000 }), true),
+    field(t('form.why'), input('rationale', '', { maxlength: 2000 }), true),
   ], async (data) => {
     requireWrite();
     const payload = {
@@ -72,18 +75,18 @@ function distillDialog(sessionData, turn) {
     }
     await refreshMemory();
     closeModal();
-    notify(localText('Distilled turn #' + turn.turnIndex + ' to slip.', 'Tur #' + turn.turnIndex + ' kayda dönüştürüldü.'));
-    if (created) await showSlip({ ...created, vault: payload.vault });
-  }, localText("Save distilled slip", "Kaydı kaydet")));
+    notify(t('saved.card'));
+    if (created) await openCard({ ...created, vault: payload.vault });
+  }, t('form.create')));
 }
 
 function forkDialog(sessionData, turnIndex) {
   const resultHost = el('div', { className: 'stack span-all', hidden: true });
   const f = form([
-    el('p', { className: 'technical span-all', text: sessionData.harness + ' / ' + sessionData.sessionId + ' / ' + t('sessions.forkFromTurn', { n: turnIndex }) }),
-    field(t('sessions.branchGoal'), input('branchGoal', localText("Explore alternative design without context bloat", "Bağlamı büyütmeden başka bir tasarımı incele"), { maxlength: 240, required: true, autofocus: true }), true),
-    field(localText("Vault context", "Kasa bağlamı"), select('vault', vaultNames(), 'engineering')),
-    field(localText("Context budget (tokens)", "Bağlam bütçesi (token)"), input('budget', '1000', { type: 'number', min: 200, max: 4000, required: true })),
+    el('p', { className: 'muted span-all', text: t('sessions.continueHelp') }),
+    field(t('sessions.goal'), input('branchGoal', '', { maxlength: 240, required: true, autofocus: true, placeholder: t('sessions.goalExample') }), true),
+    field(t('card.vault'), select('vault', vaultNames().map((name) => [name, vaultLabel(name)]), 'engineering')),
+    field(t('sessions.length'), input('budget', '1000', { type: 'number', min: 200, max: 4000, required: true })),
   ], async (data) => {
     const upToTurn = Number(turnIndex);
     const branchGoal = clean(data.get('branchGoal'));
@@ -94,73 +97,71 @@ function forkDialog(sessionData, turnIndex) {
       : buildStaticForkCapsule(sessionData, upToTurn, branchGoal, vault, budget);
     resultHost.hidden = false;
     resultHost.replaceChildren(
-      el('h3', { text: t('sessions.compiledTitle') }),
-      preview(capsule.markdown, localText("Fork capsule Markdown", "Dallanma kapsülünün Markdown içeriği")),
+      preview(capsule.markdown, t('sessions.result')),
       el('div', { className: 'actions' }, [
-        action(t('sessions.copyCapsule'), () => copy(capsule.markdown), { className: 'primary', icon: 'copy' }),
+        action(t('agents.copy'), () => copy(capsule.markdown), { className: 'primary', icon: 'copy' }),
         action(t('sessions.copyStarter'), () => copy(capsule.starterPrompt), { icon: 'copy' }),
         button(t('sessions.downloadMd'), () => download('fork-' + sessionData.sessionId + '-turn-' + upToTurn + '.md', capsule.markdown, 'text/markdown'), { icon: 'download' }),
       ]),
     );
-  }, t('sessions.compileCapsule'));
-  modal(t('sessions.forkFromTurn', { n: turnIndex }), el('div', { className: 'stack' }, [f, resultHost]));
+  }, t('sessions.write'));
+  modal(t('sessions.continueFrom', { n: turnIndex }), el('div', { className: 'stack' }, [f, resultHost]));
 }
 
 function renderSessions() {
   const list = filteredSessions();
-  if (!timeline && list.length && mode === 'static') {
-    const firstId = list[0].sessionId;
-    timeline = state.sessionTimelines?.[firstId] || null;
-  }
+  const present = unique(all(state.sessions).map((session) => session.harness)).sort();
+  const known = timeline && list.some((session) => session.sessionId === timeline.sessionId);
   $('sessions').replaceChildren(
-    heading('sessions', t('sessions.eyebrow'), t('sessions.title'), t('sessions.subtitle')),
-    el('div', { className: 'bench-toolbar' }, [
-      el('div', { className: 'filter-strip', 'aria-label': localText("Harness filter", "Araç filtresi") },
-        [['', t('sessions.allHarnesses')], ...harnesses.map((h) => [h, h])].map(([val, label]) => el('button', {
-          type: 'button',
-          className: 'chip',
-          'aria-pressed': String(sessionFilter === val),
-          onclick: () => {
-            sessionFilter = val;
-            renderSessions();
-          },
-        }, [label]))),
-    ]),
-    el('div', { className: 'split timeline-split' }, [
-      panel(t('sessions.discovered'), list.length ? [
-        el('div', { className: 'index-list' }, list.map((session) => el('button', {
-          type: 'button',
-          className: 'index-row',
-          'aria-pressed': String(timeline?.sessionId === session.sessionId),
+    heading('sessions', t('nav.sessions'), t('sessions.subtitle'), present.length > 1 && field(t('sessions.tool'),
+      select('harness', [['', t('sessions.allTools')], ...present.map((name) => [name, toolName(name) || name])], sessionFilter, {
+        onchange: (event) => {
+          sessionFilter = event.target.value;
+          renderSessions();
+          $('sessions').querySelector('[name="harness"]').focus();
+        },
+      }))),
+    !list.length ? el('div', { className: 'empty-state' }, [el('strong', { text: t('sessions.none') }), text(t('sessions.noneHelp'))]) :
+      el('div', { className: 'split session-split', 'data-reading': String(Boolean(known)) }, [
+        el('div', { className: 'card-list session-list' }, list.map((session) => el('button', {
+          type: 'button', className: 'card-row', 'data-key': session.sessionId, 'aria-pressed': String(timeline?.sessionId === session.sessionId),
           onclick: () => selectSession(session.sessionId).catch((error) => notify(error.message)),
         }, [
-          mono(session.harness + ' / ' + (session.turnCount ?? all(session.turns).length) + ' turns'),
-          el('strong', { text: session.title || session.sessionId }),
-          mono(session.sessionId),
+          el('span', { className: 'row-title' }, el('strong', { text: session.title || session.sessionId })),
+          el('span', { className: 'row-meta', text: [toolName(session.harness) || session.harness,
+            t('sessions.turns', { count: fmt.format(session.turnCount ?? all(session.turns).length) }), session.updatedAt && dayOf(session.updatedAt)].filter(Boolean).join(' · ') }),
         ]))),
-      ] : [empty(t('sessions.noSessions'))], 'fork'),
-      panel(t('sessions.streamTitle'), timeline ? [
-        el('header', {}, [
-          mono(timeline.harness + ' / ' + timeline.sessionId),
-          el('h3', { text: timeline.title || timeline.sessionId }),
-        ]),
-        all(timeline.turns).length ? el('div', { className: 'stack lined turn-stream' }, all(timeline.turns).map((turn) => el('article', { className: 'stack turn' }, [
-          el('div', { className: 'row' }, [
-            badge(localText('Turn #', 'Tur #') + turn.turnIndex, 'accent'),
-            badge(turn.role || 'turn'),
-            turn.timestamp && mono(when(turn.timestamp)),
-          ]),
-          turn.summary && el('strong', { text: turn.summary }),
-          (turn.textPreview || turn.text) && preview(turn.textPreview || turn.text, 'Turn #' + turn.turnIndex + ' preview'),
-          ...(all(turn.filesTouched).length ? [el('div', { className: 'badges' }, all(turn.filesTouched).map((f) => badge(f)))] : []),
-          ...(all(turn.linkedSlips).length ? [el('div', { className: 'actions' }, all(turn.linkedSlips).map((linked) =>
-            button(localText('Linked ', 'Bağlı kayıt ') + (linked.vault || 'engineering') + '#' + linked.id, () => showSlip({ vault: linked.vault || 'engineering', id: linked.id }))))] : []),
-          el('div', { className: 'actions' }, [
-            button(t('sessions.distill'), () => distillDialog(timeline, turn), { className: 'primary' }),
-            button(t('sessions.forkFromTurn', { n: turn.turnIndex }), () => forkDialog(timeline, turn.turnIndex), { icon: 'fork' }),
-          ]),
-        ]))) : empty(localText("No turns parsed in this transcript.", "Bu dökümde tur bulunamadı.")),
-      ] : [empty(list.length ? t('sessions.selectPrompt') : localText("No sessions loaded.", "Yüklenmiş oturum yok."))], 'fork'),
-    ]),
+        el('div', { className: 'session-turns' }, known ? sessionTurns(timeline) : [empty(t('sessions.pick'))]),
+      ]),
   );
+}
+
+function closeSession() {
+  const key = timeline.sessionId;
+  timeline = null;
+  ++timelineVersion;
+  renderSessions();
+  $('sessions').querySelector('[data-key="' + CSS.escape(key) + '"]')?.focus();
+}
+
+function sessionTurns(session) {
+  return [
+    button(t('sessions.back'), closeSession, { className: 'back-button', icon: 'back' }),
+    el('h2', { id: 'session-title', tabindex: '-1', text: session.title || session.sessionId }),
+    ...(all(session.turns).length ? all(session.turns).map((turn) => {
+      const body = clean(turn.textPreview || turn.text);
+      return el('article', { className: 'turn', 'data-role': turn.role }, [
+        text([t(turn.role === 'user' ? 'sessions.you' : 'sessions.agent'), t('card.turn', { n: turn.turnIndex }), turn.timestamp && when(turn.timestamp)].filter(Boolean).join(' · '), 'muted'),
+        turn.summary && !titleRepeatsText(turn.summary, body) && el('h3', { text: turn.summary }),
+        body && text(body, 'turn-text'),
+        all(turn.filesTouched).length > 0 && text(t('sessions.files', { files: all(turn.filesTouched).join(', ') }), 'muted'),
+        el('div', { className: 'actions' }, [
+          button(t('sessions.toCard'), () => distillDialog(session, turn)),
+          button(t('sessions.continueHere'), () => forkDialog(session, turn.turnIndex), { className: 'quiet' }),
+          ...all(turn.linkedSlips).map((linked) => action(t('sessions.openCard', { title: linked.title || titleByRef(vaultOf(linked), linked.id) }),
+            () => openCard({ vault: vaultOf(linked), id: linked.id }), { className: 'quiet' })),
+        ]),
+      ]);
+    }) : [empty(t('sessions.noTurns'))]),
+  ];
 }

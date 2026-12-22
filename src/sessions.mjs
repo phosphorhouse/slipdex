@@ -187,7 +187,8 @@ function redactText(value) {
 }
 
 function inferHarness(file, declared, entries) {
-  if (typeof declared === 'string' && declared && declared !== 'custom') return declared === 'claude' ? 'claude-code' : declared;
+  const named = [declared, entries.find((entry) => typeof entry?.harness === 'string')?.harness].find((name) => typeof name === 'string' && /^[a-z][a-z0-9-]{1,39}$/i.test(name) && name !== 'custom');
+  if (named) return named === 'claude' ? 'claude-code' : named;
   if (/[/\\]\.system_generated[/\\]logs[/\\]transcript\.jsonl$/i.test(file)) return 'antigravity';
   if (/[/\\]\.codex[/\\]sessions[/\\]/i.test(file) || entries.some((entry) => entry?.type === 'session_meta')) return 'codex';
   if (/[/\\]\.claude[/\\]projects[/\\]/i.test(file) || entries.some((entry) => entry?.sessionId && entry?.message?.role)) return 'claude-code';
@@ -207,7 +208,7 @@ function loadSession(filePath, hint, { fastSummary = false } = {}) {
   const sessionId = String(metadata.sessionId ?? metadata.sessionID ?? metadata.conversationId ?? metadata.session_id ?? metadata.id ??
     metaEntry?.payload?.id ?? firstSessionEntry?.sessionId ?? firstSessionEntry?.sessionID ?? firstSessionEntry?.conversationId ?? firstSessionEntry?.session_id ?? pathId);
   const turns = records.map(normalizedTurn).filter(Boolean);
-  const rawCandidateTitle = metadata.title ?? metaEntry?.payload?.title ?? records.find((entry) => entry?.type === 'summary')?.summary ??
+  const rawCandidateTitle = metadata.title ?? metaEntry?.payload?.title ?? firstSessionEntry?.title ?? records.find((entry) => entry?.type === 'summary')?.summary ??
     turns.find((turn) => turn.role === 'user' && turn.text.trim().length > 0)?.text ?? sessionId;
   const title = redactText(stripHarnessWrappers(rawCandidateTitle)).replace(/\s+/g, ' ').trim().slice(0, 96) || sessionId;
   const startedAt = timestamp(metadata.startedAt ?? metadata.createdAt ?? metadata.time?.created ?? metaEntry?.payload?.timestamp) ??

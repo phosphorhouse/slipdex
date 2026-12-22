@@ -12,23 +12,30 @@ const fieldLabel = key => t('identity.field.' + key);
 const harnesses = ['antigravity', 'codex', 'claude-code', 'opencode'];
 const adapters = ['obsidian', 'opencode', 'antigravity', 'claude-memory', 'codex', 'cursor', 'mcp-memory', 'native-jsonl'];
 const edgeKinds = ['supersedes', 'contradicts', 'relates_to', 'derived_from', 'blocks'];
-const workbenches = [
-  ['constellation', 'atlas'],
-  ['slips', 'slips'],
-  ['identity', 'identity'],
-  ['vaults', 'lock'],
-  ['sessions', 'fork'],
-  ['hygiene', 'health'],
-  ['settings', 'settings'],
-];
+/** Views in the menu: everyday ones first, the rest behind "More". */
+const everydayViews = [['cards', 'cards'], ['review', 'inbox'], ['agents', 'eye']];
+const moreViews = [['map', 'map'], ['identity', 'person'], ['vaults', 'lock'], ['sessions', 'chat'], ['transfer', 'swap'], ['settings', 'settings']];
+const views = [...everydayViews, ...moreViews].map(([id]) => id);
+/** Addresses from before the views were renamed keep working. */
+const formerViews = { constellation: 'map', slips: 'cards', hygiene: 'review' };
 const paths = {
-  atlas: 'M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4',
-  slips: 'M5 5h14v15H5zM8 2h8M8 9h8m-8 4h8m-8 4h5',
-  identity: 'M3 5h18v14H3zM13 9h5m-5 5h5M6 15c0-3 5-3 5 0m-1-5a1.4 1.4 0 1 1-2.8 0 1.4 1.4 0 1 1 2.8 0',
+  cards: 'M4 8h16v12H4zM6 5h12M8 2h8M4 12h16',
+  inbox: 'M4 13h4l2 3h4l2-3h4M4 13v6h16v-6L17 5H7l-3 8Z',
+  eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12ZM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z',
+  map: 'M8 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM21 9a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM13 18.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM8 7.5l8 1M6.5 9.3l3 6.8M16.9 10.9l-4.7 5.7',
+  person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20.5c.8-4 4-5.5 7.5-5.5s6.7 1.5 7.5 5.5',
   lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 5v2',
+  chat: 'M4 5h16v11H11l-4.5 4v-4H4z',
+  swap: 'M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4',
   fork: 'M6 5v14M6 15c0-5 12 0 12-9M4 4h4v4H4zm12 0h4v4h-4zM4 17h4v4H4z',
-  settings: 'M9 3h6l.5 2.5 2 .9 2.1-.9 2.1 3.7-1.8 1.6v2.4l1.8 1.6-2.1 3.7-2.1-.9-2 .9L15 21H9l-.5-2.5-2-.9-2.1.9-2.1-3.7 1.8-1.6v-2.4L2.3 9.2l2.1-3.7 2.1.9 2-.9L9 3Zm6 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
-  health: 'M3 12h4l3-7 4 14 3-7h4',
+  settings: 'M4 7h9m5 0h2M4 17h2m5 0h9M15.5 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM8.5 14.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z',
+  more: 'm6 9 6 6 6-6',
+  back: 'm14 6-6 6 6 6',
+  check: 'm5 12.5 4.5 4.5L19 7.5',
+  clock: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17ZM12 7.5V12l3 2',
+  alert: 'M12 4 2.8 20h18.4L12 4Zm0 6v5m0 2.5v.1',
+  pin: 'M9 4h6l-1 6 3 3H7l3-3-1-6Zm3 9v7',
+  filter: 'M4 6h16M7 12h10M10 18h4',
   add: 'M12 5v14M5 12h14',
   copy: 'M9 9h11v12H9zM15 5V3H4v12h2',
   download: 'M12 3v11m-4-4 4 4 4-4M5 15v5h14v-5',
@@ -43,7 +50,7 @@ const clean = (value) => String(value ?? '').trim();
 const words = (value) => [...new Set(fold(value).match(/[\p{L}\p{N}]+/gu) || [])];
 const unique = (values) => [...new Set(values.filter(Boolean))];
 const tagsOf = (value) => Array.isArray(value) ? value.map(String) : unique(clean(value).split(/[,;\s]+/));
-const titleOf = (slip) => slip.title || slip.label || 'Slip #' + slip.id;
+const titleOf = (slip) => slip.title || slip.label || t('card.untitled', { id: slip.id });
 const revOf = (slip) => Number(slip.headRev ?? slip.rev ?? slip.head_rev) || 1;
 const vaultOf = (slip) => slip.vault || 'engineering';
 const keyOf = (slip) => vaultOf(slip) + ':' + slip.id;
@@ -55,7 +62,7 @@ const emptyGraph = () => ({ nodes: [], edges: [], clusters: [], highlightedIds: 
 let sessionToken = null;
 let mode = 'opening';
 let state = {};
-let active = 'constellation';
+let active = 'cards';
 let localId = 0;
 let pack = null;
 let sealedEntries = null;
@@ -67,16 +74,18 @@ let leaseTimers = [];
 let leaseClock;
 let graphFilter = { domain: '', kind: '' };
 let graphFilterIndex = -1;
-let slipFilters = { vault: 'engineering', state: 'active', kind: '', domain: '', tag: '', q: '' };
-let slipItems = [];
-let slipCursor = null;
-let slipDetails = null;
-let selectedSlip = null;
+const noCardFilters = Object.freeze({ vault: '', show: 'use', checked: '', kind: '', domain: '', tag: '', q: '' });
+let cardFilters = { ...noCardFilters };
+let cardItems = [];
+let cardCursor = null;
+let cardDetails = null;
+let selectedCard = null;
 let revision = null;
-let slipQueryVersion = 0;
-let slipDetailVersion = 0;
-let slipSearchTimer;
-let slipTagList;
+let cardQueryVersion = 0;
+let cardDetailVersion = 0;
+let cardSearchTimer;
+let filtersOpen = false;
+let startSummary = null;
 let sessionFilter = '';
 let timeline = null;
 let timelineVersion = 0;
@@ -109,14 +118,12 @@ let savingSettings = false;
 let settingsTimer;
 let cleanReport;
 let sourceReport;
-let doctorReport;
 const t = (key, vars) => window.__SLIPDEX_I18N__.t(uiLang, key, vars);
-const localText = (en, tr) => uiLang === 'tr' ? tr : en;
-const motionReduced = () => preferences.reducedMotion ?? reduced.matches;
+const reducedMotion = () => preferences.reducedMotion ?? reduced.matches;
 function rememberPrefs(update, remote = false) {
   Object.assign(preferences, update);
   try { localStorage.setItem(prefKey, JSON.stringify(preferences)); }
-  catch { notify(localText('Settings apply to this tab only.', 'Ayarlar yalnızca bu sekmede geçerli.')); }
+  catch { notify(t('shell.tabOnly')); }
   if (remote && mode === 'live') {
     Object.assign(pendingSettings, update);
     clearTimeout(settingsTimer);
@@ -167,8 +174,7 @@ function icon(key, size = 17) {
 }
 
 const text = (value, className = '') => el('p', { className, text: value });
-const mono = (value) => el('span', { className: 'technical', text: value });
-const badge = (value, type = '') => el('span', { className: 'badge ' + type, text: value });
+const badge = (value, type = '', symbol) => el('span', { className: 'badge ' + type }, [symbol && icon(symbol, 13), value]);
 const empty = (value) => text(value, 'empty');
 const preview = (value, label) => el('pre', { className: 'preview', tabindex: '0', role: 'region', 'aria-label': label, text: value });
 
@@ -181,8 +187,9 @@ function notify(message) {
 
 function button(label, fn, options = {}) {
   return el('button', {
-    type: 'button', className: 'button ' + (options.className || ''), disabled: options.disabled,
-    'aria-label': options.ariaLabel,
+    type: 'button', className: 'button ' + (options.className || ''), disabled: options.disabled, id: options.id,
+    'aria-label': options.ariaLabel, 'aria-controls': options.controls,
+    'aria-expanded': options.expanded === undefined ? undefined : String(options.expanded),
     'aria-pressed': options.pressed === undefined ? undefined : String(options.pressed), onclick: fn,
   }, [options.icon && icon(options.icon, 15), label]);
 }
@@ -201,20 +208,22 @@ function action(label, fn, options) {
   }, options);
 }
 
-function heading(id, category, title, description, control) {
+function heading(id, title, description, control) {
   return el('header', { className: 'bench-heading' }, [
-    el('div', {}, [el('p', { className: 'eyebrow path-label' }, [el('span', { 'aria-hidden': 'true' }), category]),
-      el('h1', { id: id + '-title', text: title }), text(description, 'subtitle')]),
+    el('div', {}, [el('h1', { id: id + '-title', text: title }), description && text(description, 'subtitle')]),
     control,
   ]);
 }
 
-function panel(title, children, symbol) {
-  return el('section', { className: 'panel' }, [
-    el('header', { className: 'panel-heading' }, el('div', { className: 'panel-title' }, [
-      symbol && icon(symbol), el('h2', { text: title }),
-    ])),
-    el('div', { className: 'panel-body stack' }, children),
+function panel(title, children) {
+  return el('section', { className: 'panel' }, [el('h2', { text: title }), el('div', { className: 'stack' }, children)]);
+}
+
+/** A closed section for details that most visits do not need. */
+function foldout(title, children, options = {}) {
+  return el('details', { className: 'foldout', open: options.open, id: options.id }, [
+    el('summary', {}, [el('span', { text: title }), options.count != null && el('span', { className: 'count', text: fmt.format(options.count) })]),
+    el('div', { className: 'stack' }, children),
   ]);
 }
 
@@ -228,16 +237,14 @@ function area(name, value = '', attrs = {}) {
   return el('textarea', { name, rows: 3, value, ...attrs });
 }
 
-const enumLabels = { active: 'etkin', archived: 'arşivlenmiş', superseded: 'değiştirilmiş', fact: 'bilgi', gotcha: 'tuzak',
-  decision: 'karar', preference: 'tercih', pattern: 'örüntü', wisdom: 'deneyim', open: 'açık', gated: 'izinli',
-  encrypted: 'şifreli', 'read-write': 'okuma ve yazma', 'on-demand': 'isteğe bağlı', read: 'okuma',
-  blocks: 'engeller', supersedes: 'yerine geçer', contradicts: 'çelişir', relates_to: 'ilişkili', derived_from: 'türetilmiş' };
-const enumLabel = value => uiLang === 'tr' && Object.hasOwn(enumLabels, value) ? enumLabels[value] : value;
+const hasLabel = (key) => Object.hasOwn(window.__SLIPDEX_I18N__.dictionaries.en, key);
+/** Stored values such as "on-demand" in words. Unknown values are shown as they are. */
+const enumLabel = (value) => hasLabel('enum.' + value) ? t('enum.' + value) : value;
 
 function select(name, options, current, attrs = {}) {
   const node = el('select', { name, ...attrs }, options.map((item) => {
     const [value, label] = Array.isArray(item) ? item : [item, item];
-    return el('option', { value, text: ['state','kind','graph-kind','mode','tier','scope'].includes(name) ? enumLabel(label) : label });
+    return el('option', { value, text: Array.isArray(item) ? label : enumLabel(label) });
   }));
   node.value = current ?? options[0]?.[0] ?? '';
   return node;
@@ -292,7 +299,7 @@ async function api(path, methodOrOpts = 'GET', body, signal) {
     else if (methodOrOpts.body !== undefined) body = methodOrOpts.body;
   }
   const isExchange = path === '/session/exchange' || path === '/api/v1/session/exchange';
-  if (!isExchange && mode !== 'live') throw new Error(localText("Open an authenticated Studio to use this operation.", "Bu işlem için kimliği doğrulanmış bir Studio oturumu açın."));
+  if (!isExchange && mode !== 'live') throw new Error(t('shell.needsSession'));
   const headers = { Accept: 'application/json' };
   if (sessionToken) headers.Authorization = 'Bearer ' + sessionToken;
   if (rawBody !== undefined || body !== undefined) headers['Content-Type'] = 'application/json';
@@ -304,7 +311,7 @@ async function api(path, methodOrOpts = 'GET', body, signal) {
   const data = await response.json();
   if (!response.ok) {
     const details = all(data.errors).map((item) => item.detail).filter(Boolean).join(' ');
-    throw Object.assign(new Error(details || data.detail || 'Studio request failed (' + response.status + ').'), { status: response.status });
+    throw Object.assign(new Error(details || data.detail || t('shell.requestFailed', { status: response.status })), { status: response.status });
   }
   return data;
 }
@@ -327,16 +334,16 @@ async function copy(value) {
   if (navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(value);
   } else {
-    const snapshot = el('textarea', { className: 'clipboard-snapshot', value, readonly: true, 'aria-label': localText('Text to copy', 'Kopyalanacak metin') });
+    const snapshot = el('textarea', { className: 'clipboard-snapshot', value, readonly: true, 'aria-label': t('shell.copyText') });
     const previous = document.activeElement;
     ($('dialog').open ? $('dialog-content') : document.body).append(snapshot);
     snapshot.select();
     const copied = document.execCommand('copy');
     snapshot.remove();
     previous?.focus();
-    if (!copied) throw new Error(t('masthead.clipboardUnavailable'));
+    if (!copied) throw new Error(t('shell.noClipboard'));
   }
-  notify(t('pack.copied'));
+  notify(t('shell.copied'));
 }
 
 function meter(segments, label, height = 12) {
@@ -353,7 +360,7 @@ function meter(segments, label, height = 12) {
 }
 
 function vaultNames() {
-  return unique(['engineering', ...all(state.vaults).filter((vault) => vault.mode !== 'write-only' && vault.storeKind !== 'sealed').map((vault) => vault.name)]);
+  return unique(['engineering', ...all(state.vaults).filter((vault) => vault.mode !== 'write-only' && vault.storeKind !== 'sealed' && vault.name !== 'personal-profile').map((vault) => vault.name)]);
 }
 
 function graphData() {
@@ -381,4 +388,39 @@ const when = (value) => {
   const date = new Date(value);
   return value == null || Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(uiLang, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 };
+const DAY = 86400000;
+const dayOf = (value) => value ? new Intl.DateTimeFormat(uiLang, { dateStyle: 'medium' }).format(new Date(value)) : '';
+/** "3 days ago", or the date once that is easier to place. */
+function ago(value) {
+  const days = Math.round((new Date(value).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY);
+  return Math.abs(days) > 45 ? dayOf(value) : new Intl.RelativeTimeFormat(uiLang, { numeric: 'auto' }).format(days, 'day');
+}
+const isExpired = (slip) => Boolean(slip.expiresAt) && slip.expiresAt <= Date.now();
+const isChecked = (slip) => flag(slip, 'humanVerified', 'human_verified');
+const vaultLabel = (name) => name.startsWith('project:') ? name.slice('project:'.length) : name;
+/** Title of a card that is only known by its number. */
+const cardByRef = (ref) => all(graphData().nodes).find((node) => keyOf(node) === keyOf(ref));
+const titleByRef = (vault, id) => titleOf(cardByRef({ vault, id }) || { id });
+/** True if the title is only the first sentence or line of the text, as it is when nobody wrote one. */
+function titleRepeatsText(title, value) {
+  const start = clean(title).replace(/\s*(?:…|\.\.\.)$/, '');
+  const rest = clean(value).slice(start.length);
+  return clean(value).startsWith(start) && (/^($|[.!?;:,])/.test(rest) || start.length > 70);
+}
+/** The beginning of a card's text, as far as the overview data has it. */
+const textByRef = (ref) => cardByRef(ref)?.text || cardByRef(ref)?.textPreview || '';
+
+const toolNames = { antigravity: 'Antigravity', codex: 'Codex', 'claude-code': 'Claude Code', opencode: 'OpenCode', cursor: 'Cursor' };
+const toolName = (harness) => toolNames[harness] || (['web-ui', 'studio', 'cli', 'custom', 'unknown', ''].includes(harness ?? '') ? '' : harness);
+/** Who is behind a change: `you`, `agent` or `import`, with the name of the tool if one is known. */
+function writerOf(item) {
+  const origin = item?.origin || item || {};
+  const tool = toolName(origin.sourceHarness ?? origin.harness);
+  const actor = origin.sourceActor ?? origin.actor;
+  return { who: actor === 'human' ? 'you' : ['import', 'legacy'].includes(actor) ? 'import' : 'agent', tool };
+}
+function writerLabel(item) {
+  const { who, tool } = writerOf(item);
+  return who === 'you' ? t('writer.you') : who === 'import' ? t('writer.import') : tool || t('writer.agent');
+}
 const displayValue = (value) => typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);

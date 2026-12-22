@@ -462,6 +462,12 @@ function sanitizeStaticDoctor(doc) {
   };
 }
 
+/** Turns a path from a form into a full path. "~" is the home folder, or the folder with the sample files in a demo. */
+function resolveFormPath(value, demoRoot) {
+  const home = /^~(?=$|[\\/])/;
+  return path.resolve(home.test(value.trim()) ? value.trim().replace(home, () => demoRoot ? path.join(demoRoot, 'demo-home') : os.homedir()) : value);
+}
+
 function buildSyntheticDiscoveredSources(sessionCount = 4) {
   return [
     {
@@ -560,12 +566,13 @@ function buildStaticDatasetSnapshot({ store, profileStore, sealedStore, customSe
     agentPreviewJson: sharedProfile || null,
   };
 
-  const samplePack = store.buildContextPack('webhook signature verification SQLite WAL CSP', {
-    project: 'atlas-api',
-    budget: 1200,
-    sharedProfile,
-    ctx: publicCtx,
-  });
+  // The start-up summary per project, without the clock line and the folder path, which describe the computer that made the export.
+  const projects = openVaultNames.filter((name) => name.startsWith('project:')).map((name) => name.slice('project:'.length));
+  const startSummaries = Object.fromEntries(['', ...projects].map((project) => {
+    const summary = buildMemoryRadar({ store, profileStore: isSyntheticDemo ? profileStore : null, cwd: null, project: project || 'global', ctx: publicCtx });
+    const markdown = [store.paths.dataRoot, store.paths.dataRoot.replaceAll('\\', '/')].reduce((text, folder) => text.replaceAll(folder, '~/.slipdex'), summary.markdown.replace(/^Local time: .*\n/m, ''));
+    return [project, { markdown, estimatedTokens: summary.estimatedTokens }];
+  }));
   const safeDoctor = sanitizeStaticDoctor(store.doctor());
   const publicStats = store.getStats({ ctx: publicCtx });
   const { configPath: _localConfigPath, ...settings } = readSlipdexConfig({ dataDir: store.paths.dataRoot });
@@ -599,7 +606,7 @@ function buildStaticDatasetSnapshot({ store, profileStore, sealedStore, customSe
       stats: publicStats,
       doctor: safeDoctor,
     },
-    sampleContextPack: samplePack,
+    startSummaries,
   };
 }
 
@@ -1753,7 +1760,7 @@ export async function startStudioServer({
             required: ['ifRev'],
             rules: {
               ifRev: (v) => (Number.isInteger(v) && v >= 1 ? null : 'ifRev must be integer >= 1'),
-              title: (v) => (typeof v === 'string' && v.trim().length >= 1 && v.length <= 96 ? null : 'title must be 1..96 chars'),
+              title: (v) => (typeof v === 'string' && v.length <= 96 ? null : 'title must be <= 96 chars'),
               kind: (v) => (VALID_KINDS.includes(v) ? null : 'Invalid kind'),
               tentative: (v) => (typeof v === 'boolean' ? null : 'tentative must be boolean'),
               ttl: (v) => (typeof v === 'string' && v.length <= 24 ? null : 'ttl must be a short duration string like 7d'),
@@ -2145,7 +2152,7 @@ export async function startStudioServer({
         const report = importExternal({
           store,
           profileStore,
-          sourcePath: path.resolve(body.sourcePath),
+          sourcePath: resolveFormPath(body.sourcePath, demo && store.paths.dataRoot),
           format: body.format,
           vault: normalizeVaultName(body.vault || 'engineering'),
           dryRun: Boolean(body.dryRun),
@@ -2179,7 +2186,7 @@ export async function startStudioServer({
         const report = exportExternal({
           store,
           profileStore,
-          targetPath: path.resolve(body.targetPath),
+          targetPath: resolveFormPath(body.targetPath, demo && store.paths.dataRoot),
           format: body.format,
           vault: normalizeVaultName(body.vault || 'engineering'),
           project: body.project || undefined,
@@ -2199,6 +2206,9 @@ export async function startStudioServer({
           hint: err.hint,
         });
         return;
+      }
+      if (err?.code === 'ENOENT' && pathname === '/api/v1/interop/import') {
+        return sendProblem(res, 404, 'SOURCE_NOT_FOUND', 'There is no file or folder at this path', pathname);
       }
       return sendProblem(
         res,

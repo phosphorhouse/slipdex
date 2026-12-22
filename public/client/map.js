@@ -54,39 +54,17 @@ function renderGraphSettings() {
 function renderAtlas() {
   const { nodes, edges } = graphData();
   const domains = unique(all(nodes).map(domainOf)).sort();
-  $('atlas-stats').replaceChildren(...[[all(nodes).length, t('atlas.statsSlips')], [all(edges).length, t('atlas.statsLinks')], [domains.length, t('atlas.statsDomains')]].map(([value, label]) =>
-    el('div', {}, [el('dt', { text: label }), el('dd', { text: fmt.format(value) })])));
-  const focusDomain = graphFilter.domain;
-  const featured = unique([...domains.slice(0, 4), focusDomain]);
+  const filter = (name, label, options) => select(name, options, graphFilter[name], {
+    'aria-label': label, onchange: (event) => {
+      graphFilter[name] = event.target.value;
+      rebuildGraph();
+    },
+  });
+  $('map-totals').textContent = t('map.totals', { cards: fmt.format(all(nodes).length), links: fmt.format(all(edges).length) });
   $('graph-filters').replaceChildren(
-    ...[['', t('atlas.allDomains')], ...featured.map((name) => [name, name])].map(([value, name]) => el('button', {
-      type: 'button', className: 'chip', 'aria-pressed': String(focusDomain === value),
-      onclick: (event) => {
-        graphFilter.domain = value;
-        updateGraphFilters();
-        [...$('graph-filters').querySelectorAll('button')].find((item) => item.textContent === event.target.textContent)?.focus();
-      },
-    }, [name])),
-    ...(domains.length > featured.length ? [select('graph-domain', [['', t('atlas.moreDomains')], ...domains.filter((name) => !featured.includes(name)).map((name) => [name, name])], '', {
-      className: 'filter-select', 'aria-label': localText("More graph domains", "Diğer harita alanları"), onchange: (event) => {
-        graphFilter.domain = event.target.value;
-        updateGraphFilters();
-      },
-    })] : []),
-    select('graph-kind', [['', t('atlas.allKinds')], ...kinds], graphFilter.kind, {
-      className: 'filter-select', 'aria-label': localText("Graph kind", "Kayıt türü"), onchange: (event) => {
-        graphFilter.kind = event.target.value;
-        updateGraphFilters();
-        $('graph-filters').querySelector('[name="graph-kind"]')?.focus();
-      },
-    }),
+    filter('domain', t('card.subject'), [['', t('map.allSubjects')], ...domains.map((name) => [name, name])]),
+    filter('kind', t('card.kind'), [['', t('map.allKinds')], ...kinds.map((kind) => [kind, enumLabel(kind)])]),
   );
-  $('graph-note').textContent = [focusDomain, graphFilter.kind].filter(Boolean).join(' / ') || t('atlas.allDomains');
-}
-
-function updateGraphFilters() {
-  renderAtlas();
-  rebuildGraph();
 }
 
 function graphSlice() {
@@ -129,7 +107,7 @@ function canvasExport() {
       ids.set(keyOf(node), id);
       output.nodes.push({ id, type: 'text', x: 26 + (column % 3) * 344, y: y + 38 + Math.floor(column / 3) * 175,
         width: 320, height: 146, color, text: '### ' + titleOf(node) + '\n' + keyOf(node) + ' / rev ' + revOf(node) +
-          '\n\n' + (node.text || state.detailsByKey?.[keyOf(node)]?.slip?.text || '') });
+          '\n\n' + (node.text || state.detailsByKey?.[keyOf(node)]?.slip?.text || node.textPreview || '') });
     });
     y += height + 30;
   }
@@ -145,7 +123,7 @@ class SecondOrderDynamics {
   }
 
   step(delta) {
-    if (motionReduced()) return this.snap(this.target);
+    if (reducedMotion()) return this.snap(this.target);
     const frequency = 28;
     const displacement = this.value - this.target;
     const change = this.velocity + frequency * displacement;
@@ -473,11 +451,12 @@ function integrateGraph(dt) {
   const sepMoved = resolveNebulaOverlaps(14, sepGap);
   energy = Math.max(energy, sepMoved * sepMoved);
   cooling *= Math.exp(-3.1 * dt);
-  simulating = !motionReduced() && energy >= 0.04;
+  // With prefers-reduced-motion (or the switch in the settings) the layout settles at once, see reducedMotion in core.js.
+  simulating = !reducedMotion() && energy >= 0.04;
 }
 
 function requestGraph() {
-  if (!ctx || active !== 'constellation' || document.hidden || graphFrame) return;
+  if (!ctx || active !== 'map' || document.hidden || graphFrame) return;
   graphFrame = requestAnimationFrame(drawGraph);
 }
 
@@ -567,7 +546,7 @@ function groupColor(index) {
 
 function drawGraph(time) {
   graphFrame = 0;
-  if (document.hidden || !view.width || active !== 'constellation') {
+  if (document.hidden || !view.width || active !== 'map') {
     lastFrame = 0;
     return;
   }
@@ -595,9 +574,9 @@ function drawGraph(time) {
   animatingLight = false;
   if (!graphNodes.length) {
     ctx.fillStyle = graphColors.secondary;
-    ctx.font = '500 14px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '500 14px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(mode === 'opening' ? localText("Opening lineage map", "Harita açılıyor") : localText("No slips in this view", "Bu görünümde kayıt yok"), view.width / 2, view.height / 2);
+    ctx.fillText(t(mode === 'opening' ? 'shell.loading' : 'map.empty'), view.width / 2, view.height / 2);
     ctx.textAlign = 'left';
   } else {
     drawMapContents();
@@ -613,7 +592,7 @@ function drawMapContents() {
   const focused = Boolean(current || graphQuery);
   const visible = n => spotlight.has(n) || matches.has(n);
   const ease = (value, target) => {
-    if (motionReduced() || Math.abs(target - value) < 0.015) return target;
+    if (reducedMotion() || Math.abs(target - value) < 0.015) return target;
     animatingLight = true;
     return value + (target - value) * 0.32;
   };
@@ -704,7 +683,7 @@ function drawMapContents() {
   const toolsLeft = (view.width - 52 - camera.x) / camera.scale;
   const toolsBottom = (175 - camera.y) / camera.scale;
   const behindTools = (x, y, width) => x + width > toolsLeft && y < toolsBottom;
-  ctx.font = '600 ' + (10/camera.scale) + 'px ui-monospace, monospace';
+  ctx.font = '600 ' + (10/camera.scale) + 'px system-ui';
   ctx.textBaseline = 'middle';
   for (const [group, top] of domainLabels) {
     const label = group.domain;
@@ -810,9 +789,8 @@ function renderReadout() {
   }
   const slip = node.slip;
   display.replaceChildren(
-    mono(vaultOf(slip) + ' #' + slip.id + ' / rev ' + revOf(slip)),
-    el('strong', { text: titleOf(slip) }), mono(slip.kind + ' / ' + domainOf(slip)),
-    ...(graphSelection === node ? [action(t('graph.openSlip'), () => showSlip(slip))] : []),
+    el('strong', { text: titleOf(slip) }), text([enumLabel(slip.kind), vaultLabel(vaultOf(slip))].join(' · '), 'muted'),
+    ...(graphSelection === node ? [action(t('review.open'), () => openCard(slip))] : []),
   );
 }
 
@@ -964,7 +942,7 @@ function bindGraph() {
       renderReadout();
       requestGraph();
     } else if (event.key === 'Enter' && graphSelection) {
-      showSlip(graphSelection.slip).catch((error) => notify(error.message));
+      openCard(graphSelection.slip).catch((error) => notify(error.message));
     } else if (event.key === '+' || event.key === '=') zoomAt(1.25);
     else if (event.key === '-') zoomAt(0.8);
     else if (event.key === '0') fitGraph();

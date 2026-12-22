@@ -24,16 +24,15 @@ function rrf(items, query) {
   return [...scores].sort((a, b) => b[1] - a[1]).map(([slip]) => slip);
 }
 
-async function staticPack(query, budget, domain, vault = 'engineering') {
+async function staticPack(query, budget, project) {
   const sections = { preferences: [], gotchas: [], decisionsAndPatterns: [] };
   const profile = state.offTheRecord ? {} : state.profile || {};
   const sharedProfile = profile.agentPreviewJson || null;
   const profileText = sharedProfile ? profile.agentPreviewMarkdown || '## Shared profile\n' + JSON.stringify(sharedProfile) : '';
-  const headings = { preferences: t('pack.legendPreferences'), gotchas: t('pack.legendGotchas'), decisionsAndPatterns: 'Decisions & patterns' };
-  const vaultPolicy = all(state.vaults).find((item) => item.name === vault);
-  const canRead = !state.offTheRecord && (!vaultPolicy || (vaultPolicy.mode !== 'write-only' && vaultPolicy.encryptionTier === 'open'));
-  const options = canRead ? staticSlips().filter((slip) => (slip.state || 'active') === 'active' &&
-    vaultOf(slip) === vault && (!domain || domainOf(slip) === domain)) : [];
+  // What agents receive is English, like on the server.
+  const headings = { preferences: 'Preferences', gotchas: 'Gotchas', decisionsAndPatterns: 'Decisions & patterns' };
+  const vaults = state.offTheRecord ? [] : ['engineering', project && 'project:' + project].filter((name) => openVaults().includes(name));
+  const options = staticSlips().filter((slip) => statusOf(slip) === 'active' && !isExpired(slip) && vaults.includes(vaultOf(slip)));
   const line = (slip) => '- **' + titleOf(slip) + '** (' + keyOf(slip) + '): ' + (slip.text || '') +
     (slip.fix ? '\n  Fix: ' + slip.fix : '') + (slip.rationale ? '\n  Rationale: ' + slip.rationale : '');
   const assemble = (includeProfile) => ['# Context pack', includeProfile && profileText,
@@ -49,16 +48,18 @@ async function staticPack(query, budget, domain, vault = 'engineering') {
   }
   const markdown = assemble(includeProfile);
   return { query, budgetTokens: budget, estimatedTokens: tokenEstimate(markdown), sha256: await digest(markdown),
-    sections, sharedProfile: includeProfile ? sharedProfile : null, markdown, packedIds, vaultsQueried: canRead ? [vault] : [] };
+    sections, sharedProfile: includeProfile ? sharedProfile : null, markdown, packedIds, vaultsQueried: vaults };
 }
 
-function listStaticSlips() {
-  const { vault, state: status, kind, domain, tag, q } = slipFilters;
-  const policy = all(state.vaults).find((item) => item.name === vault);
-  if (policy?.locked || policy?.mode === 'write-only') return [];
-  const matched = staticSlips().filter((slip) => vaultOf(slip) === vault && (slip.state || 'active') === status &&
-    (!kind || slip.kind === kind) && (!domain || domainOf(slip) === domain) && (!tag || tagsOf(slip.tags).some((item) => fold(item) === fold(tag))));
-  return q ? rrf(matched, q) : matched.sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.id - b.id);
+function staticCards() {
+  const { vault, show, checked, kind, domain, tag, q } = cardFilters;
+  const { state: status, expired } = showOptions[show];
+  const readable = vaultNames();
+  const matched = staticSlips().filter((slip) => readable.includes(vaultOf(slip)) && (!vault || vaultOf(slip) === vault) &&
+    statusOf(slip) === status && (!expired || isExpired(slip) === (expired === 'only')) &&
+    (!checked || isChecked(slip) === (checked === 'yes')) && (!kind || slip.kind === kind) && (!domain || domainOf(slip) === domain) &&
+    (!tag || tagsOf(slip.tags).some((item) => fold(item) === fold(tag))));
+  return clean(q) ? rrf(matched, q) : matched.sort((x, y) => (y.updatedAt || 0) - (x.updatedAt || 0) || y.id - x.id);
 }
 
 function staticDetail(slip) {
@@ -66,7 +67,7 @@ function staticDetail(slip) {
   const existing = state.detailsByKey[key];
   if (existing) return existing;
   const item = staticSlips().find((candidate) => keyOf(candidate) === key);
-  if (!item) throw new Error(localText('This slip is unavailable in the static workspace.', 'Bu kayıt statik çalışma alanında yok.'));
+  if (!item) throw new Error(t('error.notInDemo'));
   return { slip: item, revisions: [item], proposals: [], edges: [] };
 }
 
@@ -90,7 +91,7 @@ function newStaticSlip(payload, origin = null, forceCreate = false) {
   const id = Math.max(0, ...staticSlips().filter((item) => vaultOf(item) === vault).map((item) => Number(item.id) || 0),
     ...all(state.proposals).filter((item) => vaultOf(item) === vault).map((item) => Number(item.memoryId) || 0)) + 1;
   const draft = { ...payload, id, title: payload.title || payload.text.slice(0, 96), headRev: 1, rev: 1, state: 'active',
-    repeatCount: 1, hitCount: 0, createdAt: Date.now(), origin: origin || { sourceActor: payload.actor, sourceHarness: 'studio' } };
+    repeatCount: 1, hitCount: 0, createdAt: Date.now(), updatedAt: Date.now(), expiresAt: staticExpiry(payload), origin: origin || { sourceActor: payload.actor, sourceHarness: 'studio' } };
   if (payload.actor === 'agent' && !forceCreate) {
     const proposal = { proposalId: localUuid('proposal-'), vault, memoryId: id, baseRev: 0, create: true,
       candidate: draft, status: 'pending', origin: draft.origin };
@@ -100,24 +101,91 @@ function newStaticSlip(payload, origin = null, forceCreate = false) {
   return { action: 'inserted', slip: staticStoreSlip(draft) };
 }
 
+const staticExpiry = ({ ttl }) => /^\d+d$/.test(ttl || '') ? Date.now() + parseInt(ttl, 10) * DAY : null;
+
+/** Review items about a card go away once the card is archived, replaced or kept on purpose. */
+function dropStaticReview(keys) {
+  const stale = state.hygiene?.stale;
+  if (stale) {
+    stale.codeGateCandidates = all(stale.codeGateCandidates).filter((item) => !keys.has(keyOf(item)));
+    stale.dormantEntries = all(stale.dormantEntries).filter((item) => !keys.has(keyOf(item)));
+    stale.contradictionCandidates = all(stale.contradictionCandidates).filter((pair) =>
+      ![pair.a, pair.b].some((side) => keys.has(keyOf({ vault: pair.vault, ...side }))));
+  }
+  const audit = state.hygiene?.audit;
+  if (audit) {
+    audit.findings = auditFindings(audit).filter((finding) => {
+      const [ref, other] = findingRefs(finding);
+      return !(ref && keys.has(keyOf(ref))) && !(other && keys.has(keyOf(other)));
+    });
+  }
+}
+
 function staticChange(slip, operation, payload) {
   const detail = staticDetail(slip);
   const head = detail.slip;
-  if (revOf(head) !== payload.ifRev) throw new Error(localText("The slip head changed. Reopen the inspector and review the current revision.", "Kayıt değişti. İnceleyiciyi açıp güncel sürümü kontrol edin."));
+  if (revOf(head) !== payload.ifRev) throw new Error(t('error.changedMeanwhile'));
   const nextRev = revOf(head) + 1;
   const source = operation === 'undo' ? all(detail.revisions).find((item) => Number(item.rev) === payload.toRev) : payload;
-  if (!source) throw new Error(localText("The requested revision is unavailable.", "İstenen sürüm bulunamadı."));
-  const changes = operation === 'archive' ? { state: 'archived' } : revisionContent(source);
+  if (!source) throw new Error(t('error.noVersion'));
+  const { ifRev, toRev, actor, ttl, ...content } = revisionContent(source);
+  const changes = operation === 'archive' ? { state: 'archived' } : ttl ? { ...content, expiresAt: staticExpiry(payload) } : content;
+  if (changes.title === '') changes.title = clean(changes.text).slice(0, 96);
   const draft = { ...head, ...changes, id: head.id, vault: vaultOf(head), rev: nextRev, headRev: nextRev,
     humanVerified: operation === 'undo' ? flag(head, 'humanVerified', 'human_verified') : changes.humanVerified ?? head.humanVerified,
-    legacyLocked: head.legacyLocked, origin: { sourceActor: payload.actor || 'human', sourceHarness: 'studio' }, updatedAt: Date.now() };
+    legacyLocked: head.legacyLocked, origin: { sourceActor: payload.actor || 'human', sourceHarness: 'studio', recordedAt: Date.now() }, updatedAt: Date.now() };
   if (payload.actor === 'agent' && (flag(head, 'humanVerified', 'human_verified') || flag(head, 'legacyLocked', 'legacy_locked'))) {
     const proposal = { proposalId: localUuid('proposal-'), vault: vaultOf(head), memoryId: head.id, baseRev: revOf(head),
       currentHeadRev: revOf(head), candidate: draft, status: 'pending', origin: draft.origin };
     state.proposals = [proposal, ...all(state.proposals)];
     return { action: 'proposed', slip: head, proposal };
   }
+  if (draft.state !== 'active' || ttl || changes.humanVerified) dropStaticReview(new Set([keyOf(head)]));
   return { action: operation === 'undo' ? 'restored' : operation === 'archive' ? 'archived' : 'updated', slip: staticStoreSlip(draft, detail) };
+}
+
+function staticReplace(slip, values) {
+  const created = newStaticSlip({ ...values, vault: vaultOf(slip) });
+  if (created.slip) {
+    staticChange(slip, 'edit', { ifRev: revOf(slip), actor: 'human', state: 'superseded', supersededBy: created.slip.id });
+    saveStaticEdge({ vault: vaultOf(slip), fromId: created.slip.id, toId: Number(slip.id), edgeKind: 'supersedes' });
+  }
+  return created;
+}
+
+function saveStaticEdge(payload) {
+  const edge = { ...payload, edgeId: localUuid('edge-') };
+  const graph = graphData();
+  if (all(graph.edges).some((item) => item.vault === edge.vault && Number(item.fromId) === edge.fromId &&
+      Number(item.toId) === edge.toId && item.edgeKind === edge.edgeKind)) throw new Error(t('error.linkExists'));
+  state.graph = { ...graph, edges: [...all(graph.edges), edge] };
+  for (const id of [edge.fromId, edge.toId]) {
+    const ref = { id, vault: edge.vault };
+    const detail = staticDetail(ref);
+    state.detailsByKey[keyOf(ref)] = { ...detail, edges: [...all(detail.edges), edge] };
+  }
+}
+
+function decideStaticProposal(proposal, ref, outcome) {
+  const id = proposalId(proposal);
+  if (![...pending(state.proposals), ...pending(state.detailsByKey[keyOf(ref)]?.proposals)].some((item) => proposalId(item) === id)) {
+    throw new Error(t('error.alreadyDecided'));
+  }
+  if (outcome === 'accepted') {
+    const draft = revisionContent(proposal.candidate);
+    if (proposal.create) staticStoreSlip({ ...draft, humanVerified: false });
+    else {
+      const detail = staticDetail(ref);
+      const head = detail.slip;
+      if (Number(proposal.baseRev) !== revOf(head)) throw new Error(t('proposal.stale'));
+      const next = revOf(head) + 1;
+      staticStoreSlip({ ...head, ...draft, vault: vaultOf(head), id: head.id, rev: next, headRev: next, updatedAt: Date.now(),
+        humanVerified: head.humanVerified, legacyLocked: head.legacyLocked, origin: proposal.origin || head.origin }, detail);
+    }
+  }
+  state.proposals = all(state.proposals).filter((item) => proposalId(item) !== id);
+  const detail = state.detailsByKey[keyOf(ref)];
+  if (detail) detail.proposals = all(detail.proposals).map((item) => proposalId(item) === id ? { ...item, status: outcome } : item);
 }
 
 const encoder = new TextEncoder();
@@ -172,13 +240,13 @@ async function demoJournalEntry() {
 }
 
 async function unlockStatic(phrase) {
-  if (!journalKeys) throw new Error(localText("Initialize the sealed journal first.", "Önce mühürlü günlüğü başlatın."));
+  if (!journalKeys) throw new Error(t('sealed.setUpFirst'));
   const key = await phraseKey(phrase, journalKeys.salt, 'decrypt');
   let unpacked;
   try {
     unpacked = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: journalKeys.iv }, key, journalKeys.wrapped));
   } catch {
-    throw new Error(localText("The passphrase did not unlock the journal.", "Günlük bu parolayla açılamadı."));
+    throw new Error(t('sealed.wrongPassphrase'));
   }
   try {
     const privateKey = await crypto.subtle.importKey('pkcs8', unpacked, journalKeyAlgorithm, false, ['decrypt']);
@@ -259,28 +327,12 @@ function simulateCleanup(options) {
     state.graph.nodes = state.graph.nodes.filter(n => !keys.has(keyOf(n)));
     state.graph.edges = state.graph.edges.filter(e => !keys.has((e.fromVault || e.vault || 'engineering') + ':' + e.fromId) &&
       !keys.has((e.toVault || e.vault || 'engineering') + ':' + e.toId));
-    const stale = state.hygiene?.stale;
-    if (stale && keys.size) {
-      stale.codeGateCandidates = all(stale.codeGateCandidates).filter(s => !keys.has(keyOf(s)));
-      stale.contradictionCandidates = all(stale.contradictionCandidates).filter(pair =>
-        ![pair.a || pair.left || pair.first, pair.b || pair.right || pair.second].some(s => s && keys.has(keyOf(s))));
-    }
+    dropStaticReview(keys);
     if (scope === 'all') {
       for (const session of Object.values(state.sessionTimelines || {})) {
         for (const turn of all(session?.turns)) turn.linkedSlips = all(turn.linkedSlips).filter(s => !eligible.has(vaultOf(s)));
       }
-      sourceReport = doctorReport = bridgeReport = null;
-    }
-    const audit = state.hygiene?.audit;
-    if (audit && keys.size) {
-      audit.findings = auditFindings(audit).filter(f => {
-        const ref = parseFindingSource(f.source);
-        return !ref || !keys.has(keyOf(ref));
-      });
-      delete audit.score;
-      delete audit.summary;
-      audit.errors = audit.findings.filter(f => f.severity === 'error').length;
-      audit.warnings = audit.findings.filter(f => f.severity === 'warning').length;
+      sourceReport = bridgeReport = null;
     }
   }
   return { mode: 'static-demo', scope, dryRun: Boolean(dryRun), affectedSlips: targets.length,

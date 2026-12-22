@@ -151,6 +151,46 @@ const DEMO_SESSIONS = [
  * Populate a self-contained, zero-PII Slipdex demo workspace for `--demo` and `export-static`.
  * @param {string} targetDataDir
  */
+const DAY = 86_400_000;
+
+/** Runs one step as if it happened some days ago, so that the sample cards have believable ages. */
+function daysAgo(days, step) {
+  const realNow = Date.now;
+  const then = realNow() - Math.round(days * DAY);
+  Date.now = () => then;
+  try {
+    return step();
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+/** Age in days of each sample card. Cards without an entry come from the sample sessions of the last week. */
+const CARD_AGES = {
+  archLegacyCookie: 208, secSealedX25519: 131, archMemoryCap: 124, sqliteVacuum: 96, frontOklchTr: 88, codexAntiSlopCopy: 87,
+  sqliteFts5: 73, backRfc9457: 66, backSlowTimeout: 61, atlasBackMinorUnits: 58, socialHashtagSpam: 52, importedSearchNote: 44,
+  opsArchWireguard: 41, frontMotion: 34, frontCalmConstellation: 29, sqliteBeginImmediate: 27, socialOgVisuals: 24, codexSeatPriority: 22,
+  codexMilestoneGate: 20, atlasSecDalScope: 17, opsSqliteArchive: 15, secUncConfinement: 13, archAbortBudget: 12, socialPort9333: 11,
+};
+/** Cards that the owner wrote. An agent saved all the others, and the owner confirmed some of them later. */
+const WRITTEN_BY_OWNER = new Set(['frontOklchTr', 'codexAntiSlopCopy', 'atlasBackMinorUnits', 'frontMotion', 'opsArchWireguard', 'opsSecYubikey', 'opsSqliteArchive']);
+/** A guess with a time limit that has passed, and one that still runs. */
+const TIME_LIMITS = { importedSearchNote: '30d', codexSeatPriority: '60d' };
+const OWNER_CONTEXT = { actor: 'human', sessionId: 'studio', harness: 'web-ui' };
+
+/** Files that the import view offers in a demo, as if they were in the home folder. */
+const DEMO_HOME_FILES = {
+  '.claude/CLAUDE.md': '# Working rules\n\n- Ask before adding a new dependency to a service.\n- Write commit messages in English, one finished change per commit.\n',
+  '.codex/AGENTS.md': '# Instructions\n\n- Run the tests of the changed package before opening a pull request.\n- Never edit generated files under dist by hand.\n',
+  'Notes/Engineering/Invoice numbers.md': '# Invoice numbers\n\nInvoice numbers must not have gaps, so they are taken from a database sequence inside the same transaction.\n',
+};
+
+/** The sample sessions keep their written order and distances, but the last one ended two days ago. */
+function recentTimestamp(timestamp) {
+  const lastTurn = Math.max(...DEMO_SESSIONS.flatMap((session) => session.turns.map((turn) => Date.parse(turn.timestamp))));
+  return new Date(Date.parse(timestamp) + Date.now() - 2 * DAY - lastTurn).toISOString();
+}
+
 export function seedDemoWorkspace(targetDataDir) {
   const dataDir = path.resolve(targetDataDir);
   const sessionsDir = path.join(dataDir, 'demo-sessions');
@@ -164,7 +204,7 @@ export function seedDemoWorkspace(targetDataDir) {
       title: session.title,
       turnIndex: turn.turnIndex,
       role: turn.role,
-      timestamp: turn.timestamp,
+      timestamp: recentTimestamp(turn.timestamp),
       summary: turn.summary,
       text: turn.text,
       content: turn.text,
@@ -174,6 +214,12 @@ export function seedDemoWorkspace(targetDataDir) {
       encoding: 'utf8',
       mode: 0o600,
     });
+  }
+
+  for (const [file, content] of Object.entries(DEMO_HOME_FILES)) {
+    const target = path.join(dataDir, 'demo-home', file);
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(target, content, { encoding: 'utf8', mode: 0o600 });
   }
 
   const leaseManager = createLeaseManager({ dataDir });
@@ -713,7 +759,13 @@ export function seedDemoWorkspace(targetDataDir) {
     const createdOps = [];
 
     for (const entry of seedRecords) {
-      const res = store.rememberSlip(entry.input, entry.ctx);
+      const age = CARD_AGES[entry.slug] ?? 4;
+      const byOwner = WRITTEN_BY_OWNER.has(entry.slug);
+      const input = { ...entry.input, ttl: TIME_LIMITS[entry.slug] };
+      const res = daysAgo(age, () => store.rememberSlip(input, byOwner ? entry.ctx : { ...entry.ctx, actor: 'agent' }));
+      if (!byOwner && input.humanVerified) {
+        res.slip = daysAgo(age - 1, () => store.editSlip(input.vault, res.slip.id, { ifRev: 1, humanVerified: true }, OWNER_CONTEXT)).slip;
+      }
       if (res.slip) {
         bySlug.set(entry.slug, res.slip);
         if (entry.input.vault === 'engineering') createdEng.push(res.slip);
@@ -726,7 +778,7 @@ export function seedDemoWorkspace(targetDataDir) {
     const bearerSlip = bySlug.get('secBearer');
     if (bearerSlip) {
       const s0 = store.editSlip('engineering', bearerSlip.id, {
-        ifRev: 1,
+        ifRev: bearerSlip.headRev,
         rationale: 'Blocks cross-port RFC 6265 cookie sharing, DNS rebinding, and cross-origin CSRF mutations.',
         tags: ['security', 'localhost', 'auth', 'csrf', 'bearer'],
         humanVerified: true,
@@ -741,7 +793,7 @@ export function seedDemoWorkspace(targetDataDir) {
     const cspSlip = bySlug.get('frontCspSvg');
     if (cspSlip) {
       store.editSlip('engineering', cspSlip.id, {
-        ifRev: 1,
+        ifRev: cspSlip.headRev,
         fix: 'Render dynamic stacked meters with inline SVG <rect x width> geometry attributes, use Canvas 2D primitives for lineage maps, and control visibility strictly via element.hidden.',
         tags: ['csp', 'frontend', 'svg', 'security', 'chromium'],
         humanVerified: true,
@@ -751,7 +803,7 @@ export function seedDemoWorkspace(targetDataDir) {
     const atlasWebhookSlip = bySlug.get('atlasSecWebhook');
     if (atlasWebhookSlip) {
       store.editSlip('project:atlas-api', atlasWebhookSlip.id, {
-        ifRev: 1,
+        ifRev: atlasWebhookSlip.headRev,
         rationale: 'Eliminates body-parser whitespace drift, timing attacks, and replay windows over 300s.',
         humanVerified: true,
       }, { ...codexCtx, turn: '3' });
@@ -770,6 +822,11 @@ export function seedDemoWorkspace(targetDataDir) {
       domain: 'frontend',
       text: 'When Content-Security-Policy sets style-src self without unsafe-inline, calling element.style.width or setAttribute(style) triggers a CSP violation in Chromium and fails zero-console-error DOM gates.',
     }, claudeCtx);
+
+    // Agents have looked some cards up
+    for (const [days, query] of [[9, 'foreign key index'], [6, 'integer minor units money'], [3, 'webhook signature raw bytes'], [3, 'foreign key index'], [1, 'webhook signature raw bytes'], [1, 'launch nonce bearer']]) {
+      daysAgo(days, () => store.recallSlips(query, { project: 'atlas-api', limit: 1, ctx: { ...codexCtx, actor: 'agent' } }));
+    }
 
     // Create 2 pending Agent Proposals on human_verified slips (leaves head_rev intact)
     let proposalCount = 0;
@@ -874,7 +931,7 @@ export function seedDemoWorkspace(targetDataDir) {
     if (VALID_PROFILE_FIELDS.includes('focus')) {
       profileStore.setField(
         'focus',
-        'Shipping Slipdex v0.4 calm lineage studio, zero-write FTS5 context packs, and cross-harness session fork capsules',
+        'Making the Atlas API billing webhooks safe to retry',
         sharedOpts
       );
     }
@@ -894,7 +951,7 @@ export function seedDemoWorkspace(targetDataDir) {
     profileStore.queueCandidate({
       field: VALID_PROFILE_FIELDS.includes('focus') ? 'focus' : 'location',
       proposedValue: VALID_PROFILE_FIELDS.includes('focus')
-        ? 'Finalizing Slipdex v0.4 static demo bundle & Obsidian JSON Canvas 1.0 export'
+        ? 'Moving the Atlas API to monthly invoices'
         : 'Basel, CH',
       sourceSessionId: 'claude-sess-31c8f402-ui',
       sourceHarness: 'claude-code',
@@ -925,10 +982,10 @@ export function seedDemoWorkspace(targetDataDir) {
     // Cross-harness handoff
     store.handoffSave({
       project: 'atlas-api',
-      goal: 'Complete webhook replay tightening and verify v0.4 Studio Constellation map',
-      summary: 'Store Format 2.0 vaults, 7-domain balanced lineage graph, and RRF context-pack online.',
-      done: ['Indexed foreign keys', 'Switched studio auth to one-time nonce + Bearer'],
-      next: ['Review 2 pending agent proposals on locked slips', 'Export Obsidian .canvas lineage map'],
+      goal: 'Shorten the webhook replay window without processing an event twice',
+      summary: 'Signatures are checked over the raw bytes. The replay window is still 300 seconds.',
+      done: ['Indexed the foreign keys', 'Checked signatures over the raw request bytes'],
+      next: ['Store each event_id once before the handler runs', 'Lower the replay window to 180 seconds'],
     }, agyCtx);
 
     const totalSlips = createdEng.length + createdAtlas.length + createdOps.length;

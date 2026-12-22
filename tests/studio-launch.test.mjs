@@ -118,7 +118,8 @@ class DomStub {
   removeAttribute() {}
   addEventListener() {}
   append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = nodes; }
+  // Like the browser: anything that is not an element becomes text.
+  replaceChildren(...nodes) { this.children = nodes.map((node) => node instanceof DomStub ? node : String(node)); }
   querySelector() { return new DomStub(); }
   querySelectorAll() { return []; }
   getContext() { return null; }
@@ -393,6 +394,7 @@ async function runStudioClient(server, location, initialCookie, { rejectBearerOn
   const context = {
     URLSearchParams, TextEncoder, TextDecoder, Node: DomStub,
     location,
+    setTimeout() { return 0; }, clearTimeout() {}, requestAnimationFrame() { return 0; }, cancelAnimationFrame() {},
     setInterval(_callback, delay) { if (delay === 45000) heartbeat = true; },
     history: {
       replaceState(_state, _title, url) {
@@ -437,7 +439,7 @@ async function runStudioClient(server, location, initialCookie, { rejectBearerOn
   } finally {
     clearTimeout(timeout);
   }
-  return { elements, requests, historyHashes, heartbeat, cookie };
+  return { elements, requests, historyHashes, heartbeat, cookie, context };
 }
 
 ['fresh', 'stale-code', 'hydrate-failure', 'invalid-cookie'].forEach((scenario) => {
@@ -463,7 +465,7 @@ async function runStudioClient(server, location, initialCookie, { rejectBearerOn
     assert.equal(exchanges[0].status, stale ? 401 : 200);
     assert.deepEqual(parseJson(exchanges[0].body), { code: handoff });
     assert.equal(result.historyHashes[0], `#code=${handoff}`, 'init must preserve the handoff until bootstrap consumes it');
-    assert.equal(location.hash, '#constellation');
+    assert.equal(location.hash, '#cards');
     const bootstrapRequests = result.requests.filter((req) => req.path === '/api/v1/bootstrap');
     if (scenario === 'invalid-cookie') {
       assert.equal(result.heartbeat, false);
@@ -488,6 +490,23 @@ async function runStudioClient(server, location, initialCookie, { rejectBearerOn
       }
     }
   });
+});
+
+test('Every view of an empty memory opens and shows no leftover values as text', async (t) => {
+  const fixture = await studioFixture(t);
+  isolateHome(t, fixture.dataDir);
+  const server = await fixture.start();
+  const launch = await loopbackRequest(server.port, new URL(server.launchUrl).pathname);
+  const { elements, context } = await runStudioClient(server, new URL(launch.headers.location, server.launchUrl), launch.headers['set-cookie'][0].split(';')[0]);
+  const texts = (node) => node instanceof DomStub ? [node.textContent, ...node.children.flatMap(texts)] : [node];
+  const views = vm.runInContext('views', context);
+  assert.equal(views.length, 9);
+  for (const id of views) {
+    context.navigate(id);
+    const shown = texts(elements.get(id)).filter((value) => value !== undefined).map(String);
+    if (id !== 'map') assert.ok(shown.some((value) => value.length > 3), `${id} must show something`);
+    assert.deepEqual(shown.filter((value) => /^(?:null|false|undefined|NaN)$|undefined|\[object /.test(value)), [], id);
+  }
 });
 
 test('In-process mintLaunchUrl issues distinct single-use launch links on the bound port', async (t) => {

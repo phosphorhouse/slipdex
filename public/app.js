@@ -3,22 +3,11 @@
 // Start-up, keyboard shortcuts and the command palette. Loaded last.
 
 async function hydrate() {
-  const [bootstrap, graph, slips, proposals, sessions, hygiene, initialPack] = await Promise.all([
-    api('/bootstrap'),
-    api('/graph'),
-    api('/slips?vault=engineering'),
-    api('/proposals'),
-    api('/sessions'),
-    api('/hygiene'),
-    api('/context-pack?query=SQLite+WAL+security+OKLCH&budget=1200').catch(() => null),
+  const [bootstrap, graph, proposals, sessions, hygiene] = await Promise.all([
+    api('/bootstrap'), api('/graph'), api('/proposals'), api('/sessions'), api('/hygiene'),
   ]);
   state = { ...bootstrap, graph, proposals: proposals.proposals, sessions: sessions.sessions, hygiene };
-  slipItems = all(slips.items);
-  slipCursor = slips.nextCursor;
-  if (initialPack && !pack) {
-    pack = initialPack;
-    if (!$('pack-query').value) $('pack-query').value = 'SQLite WAL security OKLCH';
-  }
+  await loadCards();
 }
 
 async function bootstrap() {
@@ -41,7 +30,7 @@ async function bootstrap() {
     if (hasCode) {
       try {
         const exchange = await api('/session/exchange', 'POST', { code });
-        if (typeof exchange.token !== 'string' || !exchange.token) throw new Error(localText("The launch code did not establish a session.", "Başlatma koduyla oturum açılamadı."));
+        if (typeof exchange.token !== 'string' || !exchange.token) throw new Error(t('shell.badLaunch'));
         sessionToken = exchange.token;
         mode = 'live';
         await hydrate();
@@ -67,7 +56,7 @@ async function bootstrap() {
         }
       }
       if (!resumedLive) {
-      if (!isDataset(source)) throw new Error(localText("Open Studio from a fresh Slipdex launch link or load a static export.", "Studio’yu yeni bir Slipdex başlatma bağlantısıyla açın veya statik dışa aktarımı yükleyin."));
+      if (!isDataset(source)) throw new Error(t('shell.noSession'));
       state = structuredClone(source);
       if (state.demo && all(state.discoveredSources).some(item => item.id === 'obsidian-demo')) {
         for (const [format, label, path] of [
@@ -86,10 +75,7 @@ async function bootstrap() {
       state.detailsByKey ||= {};
       state.proposals = all(state.proposals);
       state.leases = all(state.leases);
-      slipItems = listStaticSlips();
-      pack = state.sampleContextPack || null;
-      if (pack?.query) $('pack-query').value = pack.query;
-      if (pack?.budgetTokens >= 200 && pack.budgetTokens <= 4000) $('pack-budget').value = pack.budgetTokens;
+      await loadCards();
       if (state.demo && state.sealedStatus?.initialized) {
         staticJournal = all(state.sealedEntries).length ? state.sealedEntries : [await demoJournalEntry()];
         delete state.sealedEntries;
@@ -108,8 +94,7 @@ async function bootstrap() {
   graphPrefs = normalizedGraphPrefs(effective.graphPrefs);
   preferences.memoryLanguage = effective.memoryLanguage || 'en';
   preferences.packAutoSync = effective.packAutoSync !== false;
-  const initialBench = location.hash.replace(/^#/, '').split('&')[0];
-  if (workbenches.some(([bench]) => bench === initialBench)) active = initialBench;
+  active = viewFromHash() || active;
   if (location.protocol.startsWith('http') && location.hash !== '#' + active) {
     history.replaceState(null, '', location.pathname + location.search + '#' + active);
   }
@@ -119,92 +104,73 @@ async function bootstrap() {
 }
 
 function openCommandPalette() {
-  const queryInput = input('palette', '', {
-    type: 'search',
-    placeholder: t('masthead.palettePlaceholder'),
-    autofocus: true,
-    'aria-label': localText("Command palette search", "Komut paletinde ara"),
-  });
-  const resultsBox = el('div', { className: 'stack', role: 'group', 'aria-label': localText("Matching commands and slips", "Eşleşen komutlar ve kayıtlar") });
-
-  const baseCommands = [
-    ...workbenches.map(([id]) => ({
-      title: t('masthead.goTo', { label: t('nav.' + id) }),
-      meta: localText("Workbench", "Çalışma alanı"),
-      run: () => { closeModal(); navigate(id, true); },
-    })),
-    { title: localText("Create new slip", "Yeni kayıt oluştur"), meta: localText("Action", "İşlem"), run: () => slipDialog() },
-    { title: localText("Switch light / dark theme", "Açık / koyu temayı değiştir"), meta: localText("Appearance", "Görünüm"), run: () => { closeModal(); toggleTheme(); } },
-    { title: localText("Export Obsidian .canvas lineage map", "Obsidian .canvas haritasını dışa aktar"), meta: localText("Export", "Dışa aktar"), run: () => { closeModal(); canvasExport(); } },
+  const queryInput = input('palette', '', { type: 'search', placeholder: t('palette.placeholder'), autofocus: true, 'aria-label': t('palette.placeholder') });
+  const resultsBox = el('div', { className: 'palette-results' });
+  const go = (run) => () => {
+    closeModal();
+    void Promise.resolve(run()).catch((error) => notify(error.message));
+  };
+  const commands = [
+    ...views.map((id) => ({ title: t('nav.' + id), run: go(() => navigate(id, true)) })),
+    { title: t('cards.new'), run: () => slipDialog() },
+    { title: t('palette.theme'), run: go(toggleTheme) },
+    { title: t('map.export'), run: go(canvasExport) },
   ];
+  const result = (item) => el('button', { type: 'button', className: 'list-button', onclick: item.run },
+    [el('span', { text: item.title }), item.meta && el('span', { className: 'muted', text: item.meta })]);
+  let version = 0;
+  let timer;
 
-  function updateResults() {
-    const q = fold(queryInput.value).trim();
-    const slipMatches = all(graphData().nodes)
-      .filter((s) => !q || fold(titleOf(s) + ' ' + domainOf(s) + ' ' + tagsOf(s.tags).join(' ')).includes(q))
-      .slice(0, 8)
-      .map((s) => ({
-        title: titleOf(s),
-        meta: vaultOf(s) + '#' + s.id + ' · ' + s.kind,
-        run: () => { closeModal(); showSlip(s).catch((error) => notify(error.message)); },
-      }));
-    const cmdMatches = baseCommands.filter((c) => !q || fold(c.title + ' ' + c.meta).includes(q));
-    const combined = [...cmdMatches, ...slipMatches].slice(0, 12);
-    resultsBox.replaceChildren(...(combined.length ? combined.map((item) => el('button', {
-      type: 'button',
-      className: 'result-button',
-      onclick: item.run,
-    }, [el('span', { text: item.title }), mono(item.meta)])) : [empty(t('masthead.paletteEmpty'))]));
+  async function findCards(query) {
+    if (mode !== 'live' || !query) {
+      return all(graphData().nodes).filter((slip) => !query || fold([titleOf(slip), domainOf(slip), ...tagsOf(slip.tags)].join(' ')).includes(fold(query)));
+    }
+    return (await api('/cards' + qs({ q: query, limit: 8 }))).items;
   }
 
-  queryInput.addEventListener('input', updateResults);
-  queryInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      const first = resultsBox.querySelector('.result-button');
-      if (first) {
-        event.preventDefault();
-        first.click();
-      }
-    } else if (event.key === 'ArrowDown') {
-      const first = resultsBox.querySelector('.result-button');
-      if (first) {
-        event.preventDefault();
-        first.focus();
-      }
+  function show(cards) {
+    const query = fold(queryInput.value).trim();
+    const matching = commands.filter((item) => query && fold(item.title).includes(query));
+    const group = (title, items) => items.length ? [el('h3', { text: title }), ...items.map(result)] : [];
+    resultsBox.replaceChildren(
+      ...group(t('nav.cards'), cards.slice(0, 8).map((slip) => ({ title: titleOf(slip), meta: enumLabel(slip.kind) + ' · ' + vaultLabel(vaultOf(slip)), run: go(() => openCard(slip)) }))),
+      ...group(t('palette.commands'), query ? matching : commands),
+    );
+    if (!resultsBox.children.length) resultsBox.append(empty(t('palette.nothing')));
+  }
+
+  async function search() {
+    const current = ++version;
+    try {
+      const cards = await findCards(clean(queryInput.value));
+      if (current === version) show(cards);
+    } catch (error) {
+      if (current === version) resultsBox.replaceChildren(text(error.message, 'form-error'));
     }
+  }
+
+  queryInput.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(search, mode === 'live' ? 120 : 0);
   });
-  resultsBox.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    const buttons = [...resultsBox.querySelectorAll('.result-button')];
-    const idx = buttons.indexOf(document.activeElement);
-    if (idx === -1) return;
-    event.preventDefault();
-    if (event.key === 'ArrowUp' && idx === 0) queryInput.focus();
-    else buttons[(idx + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
-  });
-  updateResults();
-  modal(t('masthead.paletteTitle'), el('div', { className: 'stack', 'data-palette': 'true' }, [queryInput, resultsBox]));
+  const move = (event) => {
+    const items = [queryInput, ...resultsBox.querySelectorAll('.list-button')];
+    if (event.key === 'Enter' && event.target === queryInput) {
+      event.preventDefault();
+      items[1]?.click();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(items.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+    }
+  };
+  const palette = el('div', { className: 'stack', 'data-palette': 'true', onkeydown: move }, [queryInput, resultsBox]);
+  modal(t('shell.find'), palette);
   queryInput.focus();
+  void search();
 }
 
 function init() {
-  $('boot-loader').firstElementChild.textContent = t('masthead.loading');
   applyAppearance();
-  buildNav();
-  const langBox = $('lang-switcher');
-  if (langBox) {
-    renderLanguageSwitcher();
-    langBox.addEventListener('pointerleave', () => {
-      delete langBox.dataset.picked;
-      langBox.dataset.open = 'false';
-    });
-    document.addEventListener('pointerdown', (event) => {
-      if (!event.target.closest('#lang-switcher')) {
-        langBox.dataset.open = 'false';
-        delete langBox.dataset.picked;
-      }
-    });
-  }
   $('rail-toggle').addEventListener('click', () => setCompact(!preferences.compactSidebar));
   $('graph-settings-toggle').replaceChildren(icon('settings', 17));
   $('graph-settings-toggle').addEventListener('click', () => toggleGraphSettings($('graph-settings').hidden));
@@ -213,34 +179,17 @@ function init() {
   });
   $('graph-search').addEventListener('input', event => { graphQuery = fold(event.target.value.trim()); focusGraph(); });
   reduced.addEventListener('change', applyAppearance);
+  darkSystem.addEventListener('change', applyAppearance);
   $('menu-button').addEventListener('click', () => drawer($('rail').dataset.open !== 'true'));
   $('drawer-shade').addEventListener('click', () => drawer(false, true));
-  $('home-button').addEventListener('click', () => navigate('constellation', true));
+  $('home-button').addEventListener('click', () => navigate('cards', true));
   $('theme-button').addEventListener('click', toggleTheme);
-  $('command-button').addEventListener('click', openCommandPalette);
+  for (const id of ['command-button', 'command-button-small']) $(id).addEventListener('click', openCommandPalette);
   $('dialog-close').addEventListener('click', closeModal);
   $('dialog').addEventListener('click', (event) => {
     if (event.target === $('dialog')) closeModal();
   });
   $('canvas-export').addEventListener('click', canvasExport);
-  $('pack-budget').addEventListener('input', renderBudget);
-  $('pack-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const query = clean($('pack-query').value);
-    const budget = clamp(Number($('pack-budget').value) || 1200, 200, 4000);
-    const runBtn = $('pack-run');
-    runBtn.disabled = true;
-    try {
-      pack = mode === 'live'
-        ? await api('/context-pack', 'POST', { query, budget, domain: graphFilter.domain || undefined })
-        : await staticPack(query, budget, graphFilter.domain || '');
-      renderPack();
-    } catch (error) {
-      notify(error.message);
-    } finally {
-      runBtn.disabled = false;
-    }
-  });
   document.addEventListener('keydown', (event) => {
     if (event.key === '[' && !event.ctrlKey && !event.metaKey && !event.altKey && window.innerWidth >= 900 &&
         !$('dialog').open && !event.target.closest('input, select, textarea, [contenteditable="true"]')) {
@@ -280,14 +229,11 @@ function init() {
     if (document.visibilityState === 'visible') sendHeartbeat();
   });
   window.addEventListener('hashchange', () => {
-    const targetBench = location.hash.replace(/^#/, '').split('&')[0];
-    if (targetBench && targetBench !== active && workbenches.some(([b]) => b === targetBench)) {
-      navigate(targetBench, false);
-    }
+    const target = viewFromHash();
+    if (target && target !== active) navigate(target);
   });
   bindGraph();
-  const initialBench = location.hash.replace(/^#/, '').split('&')[0];
-  navigate(workbenches.some(([b]) => b === initialBench) ? initialBench : 'constellation', false);
+  navigate(viewFromHash() || active);
   void bootstrap().then(() => {
     if (mode === 'live') setInterval(sendHeartbeat, 45000);
   }).finally(() => $('boot-loader').classList.add('hidden'));

@@ -2,55 +2,79 @@
 
 // Personal details that may be shared with agents.
 
+/** Details with several named parts are written as "name: value" lines. */
+const isPlainParts = (value) => value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every((part) => part === null || typeof part !== 'object');
+const partsToLines = (value) => Object.entries(value).map(([name, part]) => name + ': ' + (part ?? '')).join('\n');
+
+function profileText(key, value) {
+  if (value == null) return '';
+  if (key === 'age' && typeof value === 'object') return t('identity.ageOn', { age: value.value, date: value.asOf });
+  if (Array.isArray(value)) return value.join(', ');
+  return isPlainParts(value) ? partsToLines(value).replaceAll('\n', ', ') : displayValue(value);
+}
+
+function linesToParts(value) {
+  if (value.startsWith('{')) {
+    try { return JSON.parse(value, (name, item) => ['__proto__', 'constructor', 'prototype'].includes(name) ? undefined : item); }
+    catch { throw new Error(t('identity.partsError')); }
+  }
+  const parts = {};
+  for (const line of value.split('\n').map(clean).filter(Boolean)) {
+    const at = line.indexOf(':');
+    const name = clean(line.slice(0, at));
+    const part = clean(line.slice(at + 1));
+    if (at < 1 || !name || !part || ['__proto__', 'constructor', 'prototype'].includes(name)) throw new Error(t('identity.partsError'));
+    parts[name] = /^-?\d+(\.\d+)?$/.test(part) ? Number(part) : part;
+  }
+  if (!Object.keys(parts).length) throw new Error(t('identity.partsError'));
+  return parts;
+}
+
+function profileRow(profile, key) {
+  const row = profile.fields?.[key] || {};
+  const name = fieldLabel(key);
+  const label = t('identity.shareField', { field: name });
+  return el('div', { className: 'profile-row' }, [
+    el('div', {}, [el('h3', { text: name }), text(row.locked ? t('identity.locked') : profileText(key, row.value) || t('identity.notSet'), row.value == null ? 'muted' : '')]),
+    check('share-' + key, el('span', { text: t('identity.shared') }), Boolean(row.shareWithAgents), {
+      switch: true, ariaLabel: label, disabled: !row.locked && row.value == null,
+      change: (event) => {
+        const checked = event.target.checked;
+        if (mode === 'live' && (row.locked || (checked && (profile.encryptedLocked || profile.cryptoMode === 'passphrase')))) {
+          event.target.checked = !checked;
+          profileShareDialog(key, checked, row.version);
+        } else applySwitch(event, () => updateProfile('/profile/fields/' + key + '/share', 'PATCH', { shareWithAgents: checked, expectedVersion: row.version || 1 },
+          () => { row.shareWithAgents = checked; }));
+      },
+    }),
+    button(t('identity.edit'), () => editProfileField(key, row), { ariaLabel: t('identity.edit') + ': ' + name }),
+    el('div', { id: 'edit-field-' + key, className: 'field-editor', hidden: true }),
+  ]);
+}
+
 function renderIdentity() {
   const profile = state.profile || {};
   const candidates = pending(profile.candidates);
   $('identity').replaceChildren(
-    heading('identity', t('identity.eyebrow'), t('identity.title'), t('identity.subtitle')),
+    heading('identity', t('nav.identity'), t('identity.subtitle')),
     el('div', { className: 'split' }, [
-      panel(localText('Profile card', 'Profil kartı'), [
-        check('card', t('identity.enableCard'), Boolean(profile.cardEnabled), { switch: true, change: (event) => applySwitch(event,
+      panel(t('identity.details'), [
+        check('card', t('identity.enable'), Boolean(profile.cardEnabled), { switch: true, change: (event) => applySwitch(event,
           () => updateProfile('/profile/card', 'PATCH', { enabled: event.target.checked }, () => { profile.cardEnabled = event.target.checked; })) }),
-        ...(profile.encryptedLocked ? [empty(t('identity.lockedNote'))] : []),
-        el('div', { id: 'profile-fields', className: 'stack lined' }, fields.map((key) => {
-          const row = profile.fields?.[key] || {};
-          const friendly = fieldLabel(key);
-          return el('div', { className: 'profile-row' }, [
-            el('div', {}, [
-              el('h4', { text: friendly }),
-              text(row.locked ? t('identity.locked') : displayValue(row.value) || t('identity.notSet')),
-            ]),
-            check('share-' + key, el('span', { className: 'visually-hidden', text: localText('Share ' + friendly + ' with agents', friendly + ' alanını ajanlarla paylaş') }), Boolean(row.shareWithAgents), {
-              switch: true, ariaLabel: localText('Share ' + friendly + ' with agents', friendly + ' alanını ajanlarla paylaş'), disabled: !row.locked && row.value == null,
-              change: (event) => {
-                const checked = event.target.checked;
-                const requirePw = mode === 'live' && (row.locked || (checked && (profile.encryptedLocked || profile.cryptoMode === 'passphrase')));
-                if (requirePw) {
-                  event.target.checked = !checked;
-                  profileShareDialog(key, checked, row.version);
-                } else applySwitch(event, () => updateProfile('/profile/fields/' + key + '/share', 'PATCH', { shareWithAgents: checked, expectedVersion: row.version || 1 },
-                  () => { row.shareWithAgents = checked; }));
-              },
-            }),
-            button(t('slips.edit'), () => editProfileField(key, row), { ariaLabel: localText('Edit ' + friendly, friendly + ' alanını düzenle') }),
-            el('div', { id: 'edit-field-' + key, className: 'span-all field-editor', hidden: true }),
-          ]);
-        })),
-      ], 'identity'),
-      el('div', { className: 'stack' }, [
-        panel(t('identity.agentPreview'), profile.agentPreviewMarkdown ? [
-          ...(state.offTheRecord ? [empty(localText("Off the record: profile edits and candidate capture are blocked; previously consented read-only fields remain visible.", "Kayıt dışı modunda profil düzenleme ve öneri ekleme kapalıdır. Daha önce paylaşılan alanlar okunabilir."))] : []),
-          preview(profile.agentPreviewMarkdown, localText("Exact shared profile Markdown", "Paylaşılan profilin Markdown içeriği")),
-          action(t('identity.copyPreview'), () => copy(profile.agentPreviewMarkdown), { icon: 'copy' }),
-        ] : [empty(state.offTheRecord ? localText("Off the record: profile edits are blocked and no fields are currently shared.", "Kayıt dışı modunda profil düzenleme kapalıdır. Paylaşılan alan yok.") : t('identity.noVisibleFields'))], 'slips'),
-        panel(t('identity.pendingCandidates'), candidates.length ? candidates.map((candidate) => el('article', { className: 'stack' }, [
-          el('header', {}, [el('h3', { text: candidate.field }), mono(originLabel(candidate))]),
-          text(displayValue(candidate.proposedValue ?? candidate.value)),
-          el('div', { className: 'actions' }, [
-            button(t('identity.reviewCandidate'), () => profileCandidateDialog(candidate), { className: 'primary' }),
-            action(t('identity.reject'), () => decideProfileCandidate(candidate, 'rejected', false)),
-          ]),
-        ])) : [empty(t('identity.noCandidates'))], 'identity'),
+        profile.encryptedLocked && text(t('identity.lockedNote'), 'muted'),
+        el('div', { id: 'profile-fields' }, fields.map((key) => profileRow(profile, key))),
+      ]),
+      el('div', { className: 'panels' }, [
+        panel(t('identity.preview'), [
+          state.offTheRecord && text(t('identity.offRecord'), 'muted'),
+          ...(profile.agentPreviewMarkdown ? [preview(profile.agentPreviewMarkdown, t('identity.preview')),
+            action(t('agents.copy'), () => copy(profile.agentPreviewMarkdown), { icon: 'copy' })] : [empty(t('identity.noneShared'))]),
+        ]),
+        candidates.length > 0 && panel(t('review.proposals'), candidates.map((candidate) => reviewRow(fieldLabel(candidate.field),
+          profileText(candidate.field, candidate.proposedValue ?? candidate.value) || t('identity.locked'), [
+            button(t('review.compare'), () => profileCandidateDialog(candidate), { className: 'primary' }),
+            action(t('proposal.reject'), () => decideProfileCandidate(candidate, 'rejected', false)),
+          ], originLabel(candidate)))),
       ]),
     ]),
   );
@@ -86,29 +110,64 @@ async function updateProfile(route, method, payload, updateStatic) {
     updateStatic();
     projectStaticProfile();
   }
-  pack = null;
-  renderPack();
+  pack = startSummary = null;
+  buildNav();
   if (active === 'identity') {
     renderIdentity();
     if (focus) $('identity').querySelector('[name="' + CSS.escape(focus) + '"]')?.focus({ preventScroll: true });
   }
 }
 
-const passphraseField = (required = false) => field(t('sealed.passphrase'), input('passphrase', '', {
+const passphraseField = (required = false) => field(t('vaults.passphrase'), input('passphrase', '', {
   type: 'password', required, maxlength: 256, autocomplete: 'off',
 }), true);
 
 function profileShareDialog(key, checked, expectedVersion) {
-  modal(localText('Share ', 'Paylaş: ') + key, form([passphraseField(true)], async (data, node) => {
+  modal(t('identity.shareField', { field: fieldLabel(key) }), form([passphraseField(true)], async (data, node) => {
     const passphrase = data.get('passphrase');
     node.elements.passphrase.value = '';
-    await updateProfile('/profile/fields/' + key + '/share', 'PATCH', {
-      shareWithAgents: checked,
-      passphrase,
-      expectedVersion: expectedVersion || 1,
-    });
+    await updateProfile('/profile/fields/' + key + '/share', 'PATCH', { shareWithAgents: checked, passphrase, expectedVersion: expectedVersion || 1 });
     closeModal();
-  }, localText('Save sharing', 'Paylaşımı kaydet')));
+  }, t('identity.saveSharing')));
+}
+
+function profileControls(key, raw) {
+  if (key === 'age') return [
+    field(fieldLabel(key), input('age', raw?.value, { type: 'number', min: 0, max: 150, required: true })),
+    field(t('identity.asOf'), input('asOf', raw?.asOf || new Date().toISOString().slice(0, 10), { type: 'date', required: true })),
+  ];
+  if (key === 'handles' || key === 'hardware') return [field(t('identity.parts'), area('value', raw == null ? '' : isPlainParts(raw) ? partsToLines(raw) : JSON.stringify(raw, null, 2), {
+    required: true, maxlength: 8000, placeholder: key === 'handles' ? 'github: ada' : 'os: Windows 11\nramGb: 32',
+  }), true)];
+  if (key === 'routine' || key === 'focus') return [field(fieldLabel(key), area('value', raw ?? '', {
+    required: true, maxlength: 320, rows: 3, placeholder: t('identity.example.' + key),
+  }), true)];
+  return [field(key === 'languages' ? t('identity.languageTags') : fieldLabel(key), input('value', Array.isArray(raw) ? raw.join(', ') : raw ?? '', {
+    required: true, maxlength: key === 'role' ? 320 : 160, type: key === 'email' ? 'email' : 'text',
+    placeholder: { role: t('identity.example.role'), timezone: 'Europe/Istanbul', languages: 'tr, en' }[key],
+  }), true)];
+}
+
+/** Turns the form into the stored value, or explains what is wrong with it. */
+function readProfileValue(key, data) {
+  if (key === 'age') return { value: Number(data.get('age')), asOf: data.get('asOf') };
+  const value = clean(data.get('value')).replace(/\r\n/g, '\n');
+  if (key === 'handles' || key === 'hardware') return linesToParts(value);
+  if (key === 'role' || key === 'routine' || key === 'focus') {
+    const line = value.replace(/\s*[\n\t]+\s*/g, ' | ').replace(/\s{2,}/g, ' ').trim();
+    if (!line || line.length > 320) throw new Error(t('identity.tooLong'));
+    return line;
+  }
+  if (key === 'timezone') {
+    try { new Intl.DateTimeFormat('en', { timeZone: value }); }
+    catch { throw new Error(t('identity.badTimezone')); }
+  }
+  if (key === 'languages') {
+    const tags = tagsOf(value);
+    if (!tags.length || tags.length > 16 || tags.some((item) => !/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(item))) throw new Error(t('identity.badLanguages'));
+    return tags;
+  }
+  return value;
 }
 
 function editProfileField(key, row) {
@@ -117,115 +176,68 @@ function editProfileField(key, row) {
     editor.hidden = editor !== target;
     editor.replaceChildren();
   }
-  const raw = row.value;
-  const structured = key === 'handles' || key === 'hardware';
-  const multilineNote = key === 'routine' || key === 'focus';
-  const controlLabel = structured
-    ? localText("Value (JSON object)", "Değer (JSON nesnesi)")
-    : key === 'languages'
-      ? localText("Language tags (comma separated)", "Dil etiketleri (virgülle ayrılmış)")
-      : fieldLabel(key);
-  const valueControl = key === 'age' ? [
-    field(t('identity.field.age'), input('age', raw?.value, { type: 'number', min: 0, max: 150, required: true })),
-    field(localText("As of", "Tarih"), input('asOf', raw?.asOf, { type: 'date', required: true })),
-  ] : [field(controlLabel,
-    structured ? area('value', raw == null ? '' : JSON.stringify(raw, null, 2), { required: true, maxlength: 8000 }) :
-      multilineNote ? area('value', raw ?? '', {
-        required: true,
-        maxlength: 320,
-        rows: 3,
-        placeholder: key === 'routine'
-          ? 'e.g. 09:00-12:30 deep engineering | Tue/Thu 14:00-16:00 lectures | async reviews after 17:00'
-          : localText("e.g. Shipping Slipdex v0.4 lineage studio & SQLite FTS5 benchmarks", "Ör. Slipdex haritası ve SQLite FTS5 ölçümleri üzerinde çalışıyorum"),
-      }) :
-      input('value', key === 'languages' && Array.isArray(raw) ? raw.join(', ') : raw ?? '', {
-        required: true,
-        maxlength: key === 'role' ? 320 : 160,
-        type: key === 'email' ? 'email' : 'text',
-        placeholder: key === 'role' ? localText("e.g. Principal Systems Engineer & MSc Researcher", "Ör. Sistem mühendisi ve yüksek lisans araştırmacısı") : undefined,
-      }), true)];
   const editor = form([
-    ...valueControl,
-    el('p', { className: 'empty span-all', text: localText("A changed value becomes private until you explicitly consent to share it.", "Değiştirdiğiniz değer, paylaşım için onay verene kadar gizli kalır.") }),
-    el('div', { className: 'span-all' }, check('confirmShare', localText("Share this value with agents", "Bu değeri ajanlarla paylaş"), false)),
-    ...(mode === 'live' && (state.profile?.encryptedLocked || state.profile?.cryptoMode === 'passphrase') ? [passphraseField(true)] : []),
+    ...profileControls(key, row.value),
+    el('div', { className: 'span-all' }, check('confirmShare', t('identity.shareValue'), false)),
+    row.shareWithAgents && el('p', { className: 'muted span-all', text: t('identity.privateUntil') }),
+    mode === 'live' && (state.profile?.encryptedLocked || state.profile?.cryptoMode === 'passphrase') && passphraseField(true),
   ], async (data, node) => {
-    let value = clean(data.get('value'));
-    if (key === 'role' || key === 'routine' || key === 'focus') {
-      value = value.replace(/\s*[\r\n\t]+\s*/g, ' | ').replace(/\s{2,}/g, ' ').trim();
-      if (!value || value.length > 320) throw new Error(localText("Enter up to 320 characters.", "En fazla 320 karakter girin."));
-    }
-    if (key === 'age') value = { value: Number(data.get('age')), asOf: data.get('asOf') };
-    if (key === 'languages') value = tagsOf(value);
-    if (structured) {
-      try {
-        value = JSON.parse(value, (name, item) => ['__proto__', 'constructor', 'prototype'].includes(name) ? undefined : item);
-      } catch {
-        throw new Error(localText("Enter a valid JSON object.", "Geçerli bir JSON nesnesi girin."));
-      }
-      if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length) {
-        throw new Error(localText("Enter a non-empty JSON object.", "Boş olmayan bir JSON nesnesi girin."));
-      }
-    }
-    if (key === 'timezone') {
-      try {
-        new Intl.DateTimeFormat('en', { timeZone: value });
-      } catch {
-        throw new Error(localText("Enter a recognized time zone.", "Geçerli bir saat dilimi girin."));
-      }
-    }
-    if (key === 'languages' && (!value.length || value.length > 16 || value.some((item) => !/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(item)))) {
-      throw new Error(localText("Enter up to 16 valid language tags.", "En fazla 16 geçerli dil etiketi girin."));
-    }
+    const value = readProfileValue(key, data);
     const confirmShare = data.has('confirmShare');
     const passphrase = data.get('passphrase') || undefined;
     if (node.elements.passphrase) node.elements.passphrase.value = '';
     await updateProfile('/profile/fields/' + key, 'PUT', { value, shareWithAgents: confirmShare, confirmShare, passphrase }, () => {
       state.profile.fields ||= {};
-      const unchanged = JSON.stringify(state.profile.fields[key]?.value) === JSON.stringify(value);
-      const shareWithAgents = confirmShare || (unchanged && Boolean(row.shareWithAgents));
-      state.profile.fields[key] = { value, shareWithAgents, locked: false, version: (row.version || 0) + 1, updatedAt: Date.now() };
+      state.profile.fields[key] = { value, shareWithAgents: confirmShare, locked: false, version: (row.version || 0) + 1, updatedAt: Date.now() };
     });
-    notify(t('identity.fieldSaved'));
-  }, t('identity.saveField'));
-  target.append(editor, button(t('slips.cancel'), () => {
+    notify(t('saved.detail'));
+  }, t('identity.save'));
+  const cancel = button(t('form.cancel'), () => {
     target.hidden = true;
     target.replaceChildren();
     target.parentElement.querySelector('button').focus();
-  }));
+  });
+  const submit = editor.querySelector('[type="submit"]');
+  const actions = el('div', { className: 'actions span-all' });
+  submit.replaceWith(actions);
+  actions.append(submit, cancel);
+  target.append(editor);
   editor.querySelector('input, textarea')?.focus();
 }
 
 function profileCandidateDialog(candidate, unlockedPassphrase) {
   const needsPassphrase = mode === 'live' && (state.profile?.encryptedLocked || state.profile?.cryptoMode === 'passphrase');
-  if (mode === 'live' && candidate.proposedValue == null && candidate.value == null) {
-    modal(localText('Unlock to inspect ', 'İncelemek için kilidi aç: ') + candidate.field, form([
-      el('p', { className: 'empty span-all', text: localText("Unlock your profile first to inspect the proposed value before deciding.", "Önerilen değeri incelemek için profilinizin kilidini açın.") }),
-      passphraseField(true),
-    ], async (data, node) => {
+  const title = t('identity.suggestion', { field: fieldLabel(candidate.field) });
+  const proposed = candidate.proposedValue ?? candidate.value;
+  if (mode === 'live' && proposed == null) {
+    modal(title, form([el('p', { className: 'muted span-all', text: t('identity.unlockFirst') }), passphraseField(true)], async (data, node) => {
       const passphrase = data.get('passphrase');
       node.elements.passphrase.value = '';
-      const unlocked = await api('/profile/unlock', 'POST', { passphrase });
-      state.profile = unlocked;
-      if (active === 'identity') renderIdentity();
+      state.profile = await api('/profile/unlock', 'POST', { passphrase });
+      renderActive();
       const id = candidate.candidateId ?? candidate.id;
-      const revealed = all(unlocked.candidates).find((item) => (item.candidateId ?? item.id) === id);
+      const revealed = all(state.profile.candidates).find((item) => (item.candidateId ?? item.id) === id);
       closeModal();
       if (revealed) profileCandidateDialog(revealed, passphrase);
-    }, localText("Unlock candidate", "Önerinin kilidini aç")));
+    }, t('identity.unlock')));
     return;
   }
-  modal(localText('Review ', 'İncele: ') + candidate.field, form([
-    el('div', { className: 'span-all stack' }, [text(displayValue(candidate.proposedValue ?? candidate.value)),
-      originLabel(candidate) && mono(originLabel(candidate))]),
-    el('div', { className: 'span-all' }, check('share', localText("Share approved value with agents", "Onaylanan değeri ajanlarla paylaş"), false)),
-    ...(needsPassphrase && !unlockedPassphrase ? [passphraseField(true)] : []),
+  const current = state.profile?.fields?.[candidate.field]?.value;
+  modal(title, form([
+    el('div', { className: 'span-all stack' }, [
+      text(profileText(candidate.field, proposed)),
+      current != null && text(t('identity.now', { value: profileText(candidate.field, current) }), 'muted'),
+      text(t('proposal.from', { who: originLabel(candidate) }), 'muted'),
+    ]),
+    el('div', { className: 'span-all' }, check('share', t('identity.shareValue'), false)),
+    needsPassphrase && !unlockedPassphrase && passphraseField(true),
   ], async (data, node) => {
     const passphrase = unlockedPassphrase || data.get('passphrase') || undefined;
     if (node.elements.passphrase) node.elements.passphrase.value = '';
     await decideProfileCandidate(candidate, 'approved', data.has('share'), passphrase);
     closeModal();
-  }, localText("Approve candidate", "Öneriyi onayla")));
+    if (active === 'review') renderReview();
+  }, t('proposal.accept')));
 }
 
 async function decideProfileCandidate(candidate, outcome, shareWithAgents, passphrase) {
@@ -238,5 +250,5 @@ async function decideProfileCandidate(candidate, outcome, shareWithAgents, passp
       profile.fields[candidate.field] = { value: candidate.proposedValue ?? candidate.value, shareWithAgents, locked: false };
     }
   });
-  notify(localText('Identity candidate ' + outcome + '.', outcome === 'approved' ? 'Kimlik önerisi onaylandı.' : 'Kimlik önerisi reddedildi.'));
+  notify(t(outcome === 'approved' ? 'saved.accepted' : 'saved.rejected'));
 }
