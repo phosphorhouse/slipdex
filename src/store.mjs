@@ -131,6 +131,21 @@ function successorFromLinks(db, memoryId) {
   return row ? Number(row.from_id) : null;
 }
 
+/**
+ * Makes a new revision the current one, unless somebody else was faster. An active entry has no successor;
+ * a replaced one points to the entry in its link, or keeps the successor it already had.
+ */
+function moveHead(db, { id, fromRev, toRev, state, activeHash, now }) {
+  const successorId = state === 'superseded' ? successorFromLinks(db, id) : null;
+  return db
+    .prepare(
+      `UPDATE memories SET head_rev = ?, active_hash = ?, updated_at = ?,
+         superseded_by = CASE WHEN ? = 'active' THEN NULL ELSE COALESCE(?, superseded_by) END
+       WHERE id = ? AND head_rev = ?`
+    )
+    .run(toRev, activeHash, now, state, successorId, id, fromRev).changes === 1;
+}
+
 function pairKey(a, b) {
   return `${Math.min(a, b)}:${Math.max(a, b)}`;
 }
@@ -4314,17 +4329,7 @@ export function createSlipdexStore(opts = {}) {
           now
         );
 
-        const upd =
-          nextState === 'active'
-            ? db
-                .prepare(
-                  'UPDATE memories SET head_rev = ?, active_hash = ?, superseded_by = NULL, updated_at = ? WHERE id = ? AND head_rev = ?'
-                )
-                .run(nextRev, nextActiveHash, now, numId, Number(cur.head_rev))
-            : db
-                .prepare('UPDATE memories SET head_rev = ?, active_hash = ?, updated_at = ? WHERE id = ? AND head_rev = ?')
-                .run(nextRev, nextActiveHash, now, numId, Number(cur.head_rev));
-        if (upd.changes !== 1) {
+        if (!moveHead(db, { id: numId, fromRev: Number(cur.head_rev), toRev: nextRev, state: nextState, activeHash: nextActiveHash, now })) {
           throw new SlipdexError('REV_CONFLICT', `Concurrent revision change detected on slip #${numId}`, {
             status: 409,
             exitCode: 1,
@@ -4846,12 +4851,7 @@ export function createSlipdexStore(opts = {}) {
           now
         );
 
-        const successorId = targetRev.state === 'superseded' ? successorFromLinks(db, numId) : null;
-        const upd = db
-          .prepare('UPDATE memories SET head_rev = ?, active_hash = ?, superseded_by = ?, updated_at = ? WHERE id = ? AND head_rev = ?')
-          .run(nextRev, nextHash, successorId, now, numId, Number(cur.head_rev));
-
-        if (upd.changes !== 1) {
+        if (!moveHead(db, { id: numId, fromRev: Number(cur.head_rev), toRev: nextRev, state: targetRev.state, activeHash: nextHash, now })) {
           throw new SlipdexError('REV_CONFLICT', `Concurrent revision change detected on slip #${numId}`, {
             status: 409,
             exitCode: 1,
@@ -5150,17 +5150,7 @@ export function createSlipdexStore(opts = {}) {
             now
           );
 
-          const upd =
-            nextState === 'active'
-              ? db
-                  .prepare(
-                    'UPDATE memories SET head_rev = ?, active_hash = ?, superseded_by = NULL, updated_at = ? WHERE id = ? AND head_rev = ?'
-                  )
-                  .run(nextRev, nextHash, now, prop.memory_id, Number(cur.head_rev))
-              : db
-                  .prepare('UPDATE memories SET head_rev = ?, active_hash = ?, updated_at = ? WHERE id = ? AND head_rev = ?')
-                  .run(nextRev, nextHash, now, prop.memory_id, Number(cur.head_rev));
-          if (upd.changes !== 1) {
+          if (!moveHead(db, { id: prop.memory_id, fromRev: Number(cur.head_rev), toRev: nextRev, state: nextState, activeHash: nextHash, now })) {
             throw new SlipdexError('STALE_PROPOSAL_CONFLICT', 'Concurrent head_rev update detected', { status: 409 });
           }
 

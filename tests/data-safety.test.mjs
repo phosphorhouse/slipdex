@@ -174,4 +174,11 @@ test('a replaced entry knows its successor again after two restores', (t) => {
   assert.equal(store.undoSlip('engineering', old.id, { toRev: 1, ifRev: 2 }, human).slip.supersededBy, null);
   const again = store.undoSlip('engineering', old.id, { toRev: 2, ifRev: 3 }, human).slip;
   assert.deepEqual([again.state, again.supersededBy], ['superseded', newSlip.id]);
+
+  // The same when an agent suggests the restore and the owner accepts it.
+  store.undoSlip('engineering', old.id, { toRev: 1, ifRev: 4 }, human);
+  store.editSlip('engineering', old.id, { ifRev: 5, humanVerified: true }, human);
+  const { proposal } = store.undoSlip('engineering', old.id, { toRev: 2, ifRev: 6 }, agent);
+  const accepted = store.decideProposal('engineering', proposal.proposalId, { outcome: 'accepted' }, human).slip;
+  assert.deepEqual([accepted.state, accepted.supersededBy], ['superseded', newSlip.id]);
 });
