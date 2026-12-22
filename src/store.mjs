@@ -1396,7 +1396,8 @@ export function createSlipdexStore(opts = {}) {
 
   function getCatalogDb({ readOnly = false } = {}) {
     assertNoOrphanVaultsWithoutCatalog();
-    if (readOnly) {
+    // Opening the file again for every read is slow: an import looks up the vault several times per entry.
+    if (readOnly && !catalogRw) {
       return { db: openSqlite(paths.catalogPath, { readOnly: true }), ephemeral: true };
     }
     if (!catalogRw) {
@@ -1567,32 +1568,22 @@ export function createSlipdexStore(opts = {}) {
   }
 
   function findCanonicalMatchesInDb(db, vaultMeta, kind, domain, canonicalHash, excludeId = null) {
-    const sql =
-      excludeId != null
-        ? `SELECT m.id, m.head_rev, m.repeat_count
-           FROM memories m
-           JOIN memory_revisions r ON r.memory_id = m.id AND r.rev = m.head_rev
-           WHERE r.state = 'active'
-             AND json_extract(r.body_json, '$.kind') = ?
-             AND json_extract(r.body_json, '$.domain') = ?
-             AND m.id <> ?
-           ORDER BY m.id ASC`
-        : `SELECT m.id, m.head_rev, m.repeat_count
-           FROM memories m
-           JOIN memory_revisions r ON r.memory_id = m.id AND r.rev = m.head_rev
-           WHERE r.state = 'active'
-             AND json_extract(r.body_json, '$.kind') = ?
-             AND json_extract(r.body_json, '$.domain') = ?
-           ORDER BY m.id ASC`;
-    const rows = excludeId != null ? db.prepare(sql).all(kind, domain, excludeId) : db.prepare(sql).all(kind, domain);
+    const rows = db.prepare(
+      `SELECT m.id, m.head_rev, m.repeat_count, json_extract(r.body_json, '$.text') AS text
+       FROM memories m
+       JOIN memory_revisions r ON r.memory_id = m.id AND r.rev = m.head_rev
+       WHERE r.state = 'active'
+         AND json_extract(r.body_json, '$.kind') = ?
+         AND json_extract(r.body_json, '$.domain') = ?
+         AND m.id IS NOT ?
+       ORDER BY m.id ASC`
+    ).all(kind, domain, excludeId);
     const matches = [];
-    for (const row of rows) {
+    // An import asks this for every entry, so only the entries that match are loaded in full.
+    for (const { text, ...row } of rows) {
+      if (computeSlipHash({ kind, domain, text }) !== canonicalHash) continue;
       const slip = loadSlipById(db, vaultMeta.name, vaultMeta.vaultId, row.id);
-      if (!slip) continue;
-      const rowHash = computeSlipHash({ kind: slip.kind, domain: slip.domain, text: slip.text });
-      if (rowHash === canonicalHash) {
-        matches.push({ row, slip });
-      }
+      if (slip) matches.push({ row, slip });
     }
     return matches;
   }
