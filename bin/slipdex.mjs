@@ -2183,7 +2183,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
     if (command === 'audit-stale') {
       const vault = flags.vault
         ? normalizeVaultName(String(flags.vault))
-        : (flags.project && flags.project !== 'global' ? normalizeVaultName(`project:${flags.project}`) : undefined);
+        : (flags.project && flags.project !== 'global' ? store.vaultOfProject(String(flags.project), ctx) : undefined);
       const report = store.runAuditStale({
         vault,
         domain: flags.domain ? String(flags.domain) : undefined,

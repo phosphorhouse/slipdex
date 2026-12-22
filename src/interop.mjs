@@ -1487,7 +1487,7 @@ export function exportExternal({
   const availableVaults = store.listVaults?.({ includeSealed: false, sessionContext: ctx }) ?? [];
   const projectVault = scope && scope !== 'global' ? `project:${scope}` : null;
   const effectiveVault = vault === 'engineering' && projectVault && availableVaults.some((entry) => entry.name === projectVault && entry.mode !== 'write-only')
-    ? projectVault : vault;
+    ? store.vaultOfProject(scope, ctx) : vault;
   const sourceVault = availableVaults.find((entry) => entry.name === effectiveVault);
   const isPrivate = Boolean(sourceVault && !isOpenVault(sourceVault));
   // The other formats are made for agents and other programs to read. So a private entry cannot get out through them.

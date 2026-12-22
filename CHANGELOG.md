@@ -9,7 +9,7 @@ Slipdex now has a Studio that you can read like a stack of cards, a search that 
 ### Before you update
 - **Private vaults only go into a JSONL backup.** Rule files, Claude and MCP memory and Obsidian notes are read by agents and other programs, so `slipdex export` no longer writes a private vault into them. Use `--format native-jsonl`.
 - **An agent only imports what is certainly open.** The entry and the vault must both be open, and the vault must already exist. Backups from earlier versions do not say whether an entry was private, so you have to import those yourself, in Studio or in your own terminal.
-- **A private project vault opens only by name.** `--project shop`, or working in the folder of `shop`, no longer opens it, even with an active lease. Use `--vault project:shop`.
+- **A private project vault opens only by name.** `--project shop`, or working in the folder of `shop`, no longer opens it for an agent, neither to read nor to write, even with an active lease. Use `--vault project:shop`.
 - **Agents see their own project.** Lists, suggestions, audits, clean-up and the start-up summary leave out other projects. `--vault project:<slug>` still opens an open one.
 
 ### New

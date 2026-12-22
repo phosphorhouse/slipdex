@@ -2167,6 +2167,24 @@ export function createSlipdexStore(opts = {}) {
     return vaults;
   }
 
+  /**
+   * The vault of a project that the caller gave instead of a vault. That does not count as naming the vault,
+   * so an agent gets no further with it than into an open one, neither to read nor to write: the answer to a
+   * new entry quotes similar ones.
+   */
+  function vaultOfProject(project, ctx = {}) {
+    const slug = slugifyProject(project);
+    if (slug === 'global') return 'engineering';
+    const name = `project:${slug}`;
+    const row = (ctx.actor || 'agent') === 'agent' ? getVaultRowByName(name, { readOnly: true }) : null;
+    if (row && !(row.mode === 'read-write' && row.encryption_tier === 'open')) {
+      throw new SlipdexError('VAULT_NAME_REQUIRED', `The vault of the project "${slug}" is private, so name it with --vault ${name}`, {
+        status: 403, exitCode: 1, hint: 'A gated vault also needs a lease from the owner.',
+      });
+    }
+    return name;
+  }
+
   function readableVaultNames({ project, ctx = {} } = {}) {
     return readableVaults(ctx, { project }).map((meta) => meta.name);
   }
@@ -2251,8 +2269,7 @@ export function createSlipdexStore(opts = {}) {
     if (input.vault) {
       requestedVault = normalizeVaultName(input.vault);
     } else if (input.project) {
-      const slug = slugifyProject(input.project);
-      requestedVault = slug === 'global' ? 'engineering' : `project:${slug}`;
+      requestedVault = vaultOfProject(input.project, ctx);
     }
 
     if (requestedVault === 'sealed-journal') {
@@ -3101,8 +3118,7 @@ export function createSlipdexStore(opts = {}) {
     if (input.vault) {
       requestedVault = normalizeVaultName(input.vault);
     } else if (input.project) {
-      const slug = slugifyProject(input.project);
-      requestedVault = slug === 'global' ? 'engineering' : `project:${slug}`;
+      requestedVault = vaultOfProject(input.project, ctx);
     }
 
     const authProv = detectProvenance({
@@ -3430,8 +3446,7 @@ export function createSlipdexStore(opts = {}) {
     if (input.vault) {
       requestedVault = normalizeVaultName(input.vault);
     } else if (input.project) {
-      const slug = slugifyProject(input.project);
-      requestedVault = slug === 'global' ? 'engineering' : `project:${slug}`;
+      requestedVault = vaultOfProject(input.project, ctx);
     }
 
     const classification = classifyRestore({ ...input, text: rawText }, requestedVault);
@@ -7597,6 +7612,7 @@ export function createSlipdexStore(opts = {}) {
     paths,
     listVaults,
     readableVaultNames,
+    vaultOfProject,
     ensureVault,
     setVaultPolicy,
     authorizeVaults,

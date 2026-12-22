@@ -440,6 +440,29 @@ test('a project vault that is not open needs its name, also with a lease and ins
   }
 });
 
+test('a project as an option does not open its private vault for an agent, neither to read nor to write', (t) => {
+  for (const policy of [gatedPolicy, { mode: 'on-demand', encryptionTier: 'open' }]) {
+    const { folder, dataDir, store, leaseManager } = openStore(t);
+    store.ensureVault('project:shop', policy, human);
+    const text = 'Always deploy the secret build of the shop on Friday evening';
+    store.rememberSlip({ vault: 'project:shop', kind: 'preference', domain: 'web', tags: ['deploy'], pinned: true, text }, human);
+    leaseManager.grantLease({ vault: 'project:shop', sessionId: '*', scope: 'read-write', ttlMs: 600_000, actor: 'human' });
+    const run = (...args) => spawnSync(process.execPath, [BIN, ...args, '--data-dir', dataDir], {
+      cwd: folder, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: dataDir, USERPROFILE: dataDir },
+    });
+    for (const command of [['export'], ['export', path.join(folder, 'copy.jsonl')], ['audit-stale'], ['prefer', 'Never deploy the shop on Friday evening', '--domain', 'web', '--tags', 'deploy']]) {
+      const { status, stdout, stderr } = run(...command, '--project', 'shop', '--json');
+      assert.notEqual(status, 0, command[0]);
+      assert.match(stdout + stderr, /--vault project:shop/, command[0]);
+      assert.doesNotMatch(stdout + stderr, /secret build/, command[0]);
+    }
+    assert.equal(fs.existsSync(path.join(folder, 'copy.jsonl')), false);
+    assert.match(run('export', '--vault', 'project:shop').stdout, /secret build/, 'the name of the vault opens it');
+    assert.equal(store.listSlips({ vault: 'project:shop', ctx: human }).items.length, 1);
+    assert.equal(store.rememberSlip({ project: 'shop', text: 'The till opens at eight' }, human).slip.vault, 'project:shop', 'the owner needs no name');
+  }
+});
+
 test('an agent that cleans up leaves other projects alone', (t) => {
   const { store } = openStore(t);
   for (const project of ['shop', 'blog']) store.rememberSlip({ vault: `project:${project}`, text: `Trial of the ${project}`, tentative: true, expiresAt: 1000 }, human);
