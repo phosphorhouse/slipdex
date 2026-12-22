@@ -168,6 +168,19 @@ test('the card that the owner keeps is the successor, whatever replaced the othe
   assert.equal(current(store, first.id).supersededBy, chosen.id);
 });
 
+test('the kept card stays the successor after two restores, also when its link is older than others', (t) => {
+  const { store } = openStores(t);
+  const first = add(store, 'Deploy from the main branch');
+  const chosen = add(store, 'Deploy from a tag');
+  store.linkSlips('engineering', { fromId: chosen.id, toId: first.id, edgeKind: 'supersedes', createdAt: 1000 }, human);
+  store.supersedeSlip('engineering', first.id, { text: 'Deploy from the release branch' }, human);
+  store.undoSlip('engineering', first.id, { toRev: 1, ifRev: 2 }, human);
+  store.applyHygieneFix({ action: 'supersede-duplicate', vault: 'engineering', slipId: chosen.id, duplicateId: first.id, slipRev: 1, duplicateRev: 3, ctx: human });
+  store.undoSlip('engineering', first.id, { toRev: 1, ifRev: 4 }, human);
+  store.undoSlip('engineering', first.id, { toRev: 4, ifRev: 5 }, human);
+  assert.equal(current(store, first.id).supersededBy, chosen.id);
+});
+
 test('the Studio server settles a pair and keeps one of two cards only as the owner saw them', async (t) => {
   const workspace = openStores(t);
   const { store, cleanups } = workspace;

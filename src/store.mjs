@@ -7006,7 +7006,9 @@ export function createSlipdexStore(opts = {}) {
         if (!dryRun) {
           editSlip(meta.name, duplicate.id, { ifRev: duplicate.headRev, state: 'superseded' }, ctx);
           linkSlips(meta.name, { fromId: keeper.id, toId: duplicate.id, edgeKind: 'supersedes' }, ctx);
-          // An older link may name an earlier successor. The one that the owner just chose counts.
+          // The youngest link names the successor. This one may be older than others, but it is what the owner just chose.
+          db.prepare(`UPDATE memory_edges SET created_at = (SELECT MAX(?, MAX(created_at) + 1) FROM memory_edges WHERE to_id = ? AND edge_kind = 'supersedes')
+            WHERE from_id = ? AND to_id = ? AND edge_kind = 'supersedes'`).run(Date.now(), duplicate.id, keeper.id, duplicate.id);
           db.prepare('UPDATE memories SET superseded_by = ? WHERE id = ?').run(keeper.id, duplicate.id);
         }
         return 1;
