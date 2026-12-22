@@ -27,7 +27,7 @@
   ],
   "scripts": {
     "start": "node ./bin/slipdex.mjs ui --no-open",
-    "build": "node -e \"const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');const pick=function(d){return fs.readdirSync(d).filter(function(f){return f.endsWith('.mjs');}).sort().map(function(f){return path.join(d,f);});};const files=pick('bin').concat(pick('src'),[path.join('public','app.js')]);const i18n=path.join('public','i18n.js');if(fs.existsSync(i18n))files.push(i18n);for(const f of files){const r=cp.spawnSync(process.execPath,['--check',f],{stdio:'inherit'});if(r.error){console.error(r.error);process.exit(1);}if(r.status!==0){process.exit(r.status||1);}}console.log('Checked '+files.length+' files.');\"",
+    "build": "node -e \"const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');const pick=function(d){return fs.readdirSync(d).filter(function(f){return /\\.m?js$/.test(f);}).sort().map(function(f){return path.join(d,f);});};const files=pick('bin').concat(pick('src'),pick('public'),pick(path.join('public','client')));for(const f of files){const r=cp.spawnSync(process.execPath,['--check',f],{stdio:'inherit'});if(r.error){console.error(r.error);process.exit(1);}if(r.status!==0){process.exit(r.status||1);}}console.log('Checked '+files.length+' files.');\"",
     "test": "node --test ./tests/*.test.mjs",
     "demo": "node ./bin/slipdex.mjs ui --demo"
   },

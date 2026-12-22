@@ -13,6 +13,7 @@ import { createProfileStore } from '../src/profile.mjs';
 import { createSealedStore } from '../src/sealed.mjs';
 import { openBrowserSafe, startStudioServer } from '../src/server.mjs';
 import { createSlipdexStore } from '../src/store.mjs';
+import { studioScripts } from '../src/studio-assets.mjs';
 
 function parseJson(text) {
   try {
@@ -372,12 +373,12 @@ function isolateHome(t, dir) {
 }
 
 async function runStudioClient(server, location, initialCookie, { rejectBearerOnce = false } = {}) {
-  const [appRes, i18nRes] = await Promise.all([
-    loopbackRequest(server.port, '/app.js'),
-    loopbackRequest(server.port, '/i18n.js'),
-  ]);
-  assert.equal(appRes.status, 200);
-  assert.equal(i18nRes.status, 200);
+  const page = await loopbackRequest(server.port, '/index.html');
+  const scripts = await Promise.all(studioScripts(page.text).map(async (file) => {
+    const res = await loopbackRequest(server.port, '/' + file);
+    assert.equal(res.status, 200, `${file} is listed in index.html and must be served`);
+    return { file, code: res.text };
+  }));
   const elements = new Map();
   const historyHashes = [];
   const requests = [];
@@ -427,8 +428,7 @@ async function runStudioClient(server, location, initialCookie, { rejectBearerOn
     },
   };
   vm.createContext(context);
-  vm.runInContext(i18nRes.text, context, { filename: 'studio-i18n.js', timeout: 1000 });
-  vm.runInContext(appRes.text, context, { filename: 'studio-app.js', timeout: 1000 });
+  for (const { file, code } of scripts) vm.runInContext(code, context, { filename: file, timeout: 1000 });
   let timeout;
   try {
     await Promise.race([finished, new Promise((_, reject) => {

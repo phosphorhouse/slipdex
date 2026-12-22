@@ -6,7 +6,6 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_UI_PORT,
   STORE_FORMAT,
@@ -31,6 +30,7 @@ import { createSealedStore } from './sealed.mjs';
 import { createLeaseManager } from './leases.mjs';
 import { derivePassphraseKey, zeroBuffer } from './crypto.mjs';
 import { seedDemoWorkspace } from './demo-seed.mjs';
+import { readStudioAssets } from './studio-assets.mjs';
 import { discoverExternalMemorySources, exportExternal, importExternal } from './interop.mjs';
 import { harvestSessions } from './harvest.mjs';
 import {
@@ -40,8 +40,6 @@ import {
   readSessionTimeline,
 } from './sessions.mjs';
 
-const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC_DIR = path.resolve(MODULE_DIR, '..', 'public');
 const MAX_JSON_BODY_BYTES = 262_144;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 export const STUDIO_RUNTIME_FILENAME = 'studio-runtime.json';
@@ -373,13 +371,6 @@ function validateQuery(params, spec) {
 const booleanField = (value) => typeof value === 'boolean' ? null : 'Expected a boolean.';
 const nonEmptyString = (value) => typeof value === 'string' && value.trim() ? null : 'Expected a non-empty string.';
 const slipIdField = (value) => Number.isSafeInteger(value) && value > 0 ? null : 'Expected a positive integer slip ID.';
-
-function readI18nScript() {
-  return fs.readFile(path.join(PUBLIC_DIR, 'i18n.js')).catch((err) => {
-    if (err.code !== 'ENOENT') throw err;
-    return Buffer.from('// empty\n');
-  });
-}
 
 function createWindowLimiter(limitPerMinute) {
   const buckets = new Map();
@@ -721,12 +712,7 @@ export async function startStudioServer({
     store.ensureVault('engineering', { mode: 'read-write', encryptionTier: 'open' });
   }
 
-  const [indexHtmlBuf, stylesCssBuf, appJsBuf, i18nJsBuf] = await Promise.all([
-    fs.readFile(path.join(PUBLIC_DIR, 'index.html')),
-    fs.readFile(path.join(PUBLIC_DIR, 'styles.css')),
-    fs.readFile(path.join(PUBLIC_DIR, 'app.js')),
-    readI18nScript(),
-  ]);
+  const studioAssets = await readStudioAssets();
   const faviconBuf = Buffer.from(FAVICON_SVG, 'utf8');
   const demoFallbackScriptBuf = Buffer.from('window.__SLIPDEX_STATIC_DATA__ = null;\n', 'utf8');
 
@@ -1036,19 +1022,13 @@ export async function startStudioServer({
       }
       if (pathname === '/' || pathname === '/index.html') {
         touchActivity();
-        sendBytes(res, 200, 'text/html; charset=utf-8', indexHtmlBuf);
+        sendBytes(res, 200, 'text/html; charset=utf-8', studioAssets.get('index.html'));
         return;
       }
-      if (pathname === '/styles.css') {
-        sendBytes(res, 200, 'text/css; charset=utf-8', stylesCssBuf);
-        return;
-      }
-      if (pathname === '/app.js') {
-        sendBytes(res, 200, 'application/javascript; charset=utf-8', appJsBuf);
-        return;
-      }
-      if (pathname === '/i18n.js') {
-        sendBytes(res, 200, 'application/javascript; charset=utf-8', i18nJsBuf);
+      const asset = studioAssets.get(pathname.slice(1));
+      if (asset) {
+        const type = pathname.endsWith('.css') ? 'text/css' : 'application/javascript';
+        sendBytes(res, 200, `${type}; charset=utf-8`, asset);
         return;
       }
       if (pathname === '/demo-data.js') {
@@ -2318,7 +2298,7 @@ export async function startStudioServer({
 }
 
 /**
- * Export a CSP-clean, zero-backend Static Studio bundle (`index.html`, `styles.css`, `app.js`, `demo-data.js`).
+ * Export a static Studio that needs no server: the client files plus `demo-data.js` with made-up entries.
  */
 export async function exportStaticStudio({ outDir, sourceDataDir } = {}) {
   if (!outDir) {
@@ -2371,21 +2351,12 @@ export async function exportStaticStudio({ outDir, sourceDataDir } = {}) {
       sealedStore.close();
     }
 
-    const [indexHtml, stylesCss, appJs, i18nJs] = await Promise.all([
-      fs.readFile(path.join(PUBLIC_DIR, 'index.html'), 'utf8'),
-      fs.readFile(path.join(PUBLIC_DIR, 'styles.css'), 'utf8'),
-      fs.readFile(path.join(PUBLIC_DIR, 'app.js'), 'utf8'),
-      readI18nScript(),
-    ]);
-
+    const assets = await readStudioAssets();
     const safeJson = JSON.stringify(snapshot).replace(/</g, '\\u003c');
     const demoDataJs = `window.__SLIPDEX_STATIC_DATA__ = ${safeJson};\n`;
 
     const targets = [
-      { file: 'index.html', content: indexHtml },
-      { file: 'styles.css', content: stylesCss },
-      { file: 'app.js', content: appJs },
-      { file: 'i18n.js', content: i18nJs },
+      ...[...assets].map(([file, content]) => ({ file, content })),
       { file: 'demo-data.js', content: demoDataJs },
       { file: 'favicon.svg', content: FAVICON_SVG },
       { file: '.nojekyll', content: '' },
@@ -2394,7 +2365,8 @@ export async function exportStaticStudio({ outDir, sourceDataDir } = {}) {
     const filesWritten = [];
     for (const item of targets) {
       const dest = path.join(resolvedOut, item.file);
-      await fs.writeFile(dest, item.content, 'utf8');
+      await fs.mkdir(path.dirname(dest), { recursive: true });
+      await fs.writeFile(dest, item.content);
       filesWritten.push(dest);
     }
 
