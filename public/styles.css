@@ -263,6 +263,7 @@ main > .notice { max-width: 1420px; margin: 0 auto 18px; }
 .facts ins { text-decoration: none; }
 .diff-add { background: color-mix(in oklch, var(--good) 16%, transparent); }
 .diff-remove { background: color-mix(in oklch, var(--danger) 13%, transparent); }
+:root[data-theme="dark"] .diff-remove { background: color-mix(in oklch, var(--danger) 26%, transparent); }
 
 /* Review */
 #review > * { max-width: 1000px; }

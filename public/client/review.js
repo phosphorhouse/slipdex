@@ -201,7 +201,9 @@ function renderReview() {
     ...(waiting ? [
       reviewGroup(t('review.proposals'), t('review.proposalsHelp'), items.proposals.map((proposal) => {
         const slip = proposalSlip(proposal);
-        const title = proposal.candidate?.title || (slip.id ? titleByRef(slip.vault, slip.id) : '');
+        // The title that the owner knows, not the one that the agent suggests for it.
+        const known = !createsCard(proposal) && cardByRef(slip);
+        const title = known ? titleOf(known) : proposal.candidate?.title || titleOf(slip);
         return reviewRow(title, t('review.wants.' + proposalEffect(proposal), { who: writerLabel(proposal), vault: vaultLabel(slip.vault) }), [
           action(t('review.compare'), () => createsCard(proposal) ? reviewNewProposal(proposal) : openCard(slip), { className: 'primary' }),
         ]);

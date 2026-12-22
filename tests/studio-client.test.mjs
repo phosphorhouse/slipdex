@@ -554,9 +554,11 @@ test('Review says what an agent wants to do with a card', () => {
     const client = openClient({ state: { graph: { nodes: [node], edges: [] }, hygiene: {},
       proposals: [{ proposalId: 'p', vault: 'engineering', memoryId: 1, baseRev: 1, candidate, origin: { sourceActor: 'agent', sourceHarness: 'codex' }, ...extra }] } });
     client.run('renderReview()');
-    return client.byId('review').all('.review-row')[0].texts('p')[0];
+    const [row] = client.byId('review').all('.review-row');
+    assert.equal(row.texts('h3')[0], extra?.create ? 'New' : 'One', 'the title that the owner knows');
+    return row.texts('p')[0];
   };
-  assert.equal(wants({ action: 'edit', state: 'active' }), 'Codex wants to change this card (engineering).');
+  assert.equal(wants({ action: 'edit', state: 'active', title: 'Renamed by the agent' }), 'Codex wants to change this card (engineering).');
   assert.equal(wants({ action: 'edit', state: 'archived' }), 'Codex wants to put this card in the archive (engineering).');
   assert.equal(wants({ action: 'archive', state: 'archived' }), 'Codex wants to put this card in the archive (engineering).');
   assert.equal(wants({ action: 'supersede', state: 'superseded', replacement: { title: 'New', body: {} } }), 'Codex wants to replace this card with a new one (engineering).');
