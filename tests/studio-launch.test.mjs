@@ -557,6 +557,18 @@ test('Antigravity conversations are found at their fixed place, without followin
   assert.deepEqual(found.map((session) => [session.sessionId, session.title]), [['conversation-a', 'A real conversation']]);
 });
 
+test('An unusable Antigravity folder does not hide the sessions of other tools', async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'slipdex-antigravity-file-'));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  isolateHome(t, home);
+  await fs.mkdir(path.join(home, '.gemini', 'antigravity'), { recursive: true });
+  await fs.writeFile(path.join(home, '.gemini', 'antigravity', 'brain'), 'a file, not a folder');
+  const project = path.join(home, '.claude', 'projects', 'shop');
+  await fs.mkdir(project, { recursive: true });
+  await fs.writeFile(path.join(project, 'other-tool.jsonl'), JSON.stringify({ sessionId: 'other-tool', role: 'user', content: 'Still here' }) + '\n');
+  assert.deepEqual(discoverSessions({}).map((session) => session.title), ['Still here']);
+});
+
 test('In-process mintLaunchUrl issues distinct single-use launch links on the bound port', async (t) => {
   const fixture = await studioFixture(t);
   const server = await fixture.start();

@@ -64,7 +64,14 @@ function* walkSessions(root, directory, depth) {
  * can hold tens of thousands of other files, so this looks there directly instead of walking them.
  */
 function* antigravityTranscripts(root) {
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+  let entries;
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch (error) {
+    if (missing(error)) return;
+    throw error;
+  }
+  for (const entry of entries) {
     if (!entry.isDirectory() || skippedDirectories.has(entry.name.toLowerCase())) continue;
     const candidate = path.join(root, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
     try {

@@ -47,6 +47,7 @@ Slipdex now has a Studio that you can read like a stack of cards, a search that 
 - Exporting to the same Obsidian folder again leaves the notes of deleted cards there. Importing Obsidian or MCP files into the store they came from adds the cards a second time.
 - A new Cursor export can remove a rule file that Slipdex wrote, also after you edited it.
 - A few word forms are not matched yet, such as "cache" and "caching".
+- Studio follows a link above a session folder, for example at `.claude`, `.codex` or `.gemini/antigravity`, so that people who moved such a folder to another disk still see their sessions. The session folder itself and everything inside it must not be a link.
 
 ## [0.4.4] - 2026-12-09
 
