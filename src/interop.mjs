@@ -13,6 +13,7 @@ import { discoverSessions } from './sessions.mjs';
 
 const startFence = '<!-- slipdex:start -->';
 const endFence = '<!-- slipdex:end -->';
+const privateMark = /<!--\s*slipdex:private\b/i;
 const kindDirs = { fact: 'facts', gotcha: 'gotchas', decision: 'decisions', preference: 'preferences', pattern: 'patterns', wisdom: 'wisdom' };
 const kindColors = { gotcha: '1', preference: '3', decision: '4', pattern: '4', fact: '5', wisdom: '6' };
 const claudeKinds = { user: 'preference', feedback: 'gotcha', project: 'decision', reference: 'fact' };
@@ -302,15 +303,9 @@ function markdownParts(raw) {
 }
 
 function markdownSlip(body, meta = {}) {
-  const heading = /^#{1,6}\s+(.+)(?:\r?\n|$)/.exec(body);
+  const heading = /^#{1,6}[ \t]+(\S.*)(?:\r?\n|$)/.exec(body);
   const title = meta.title ?? meta.name ?? meta.description ?? heading?.[1];
   let text = heading && heading[1] === title ? body.slice(heading[0].length).trim() : body;
-  // Files with their own fields say it there. Everywhere else the mark counts only directly below the heading.
-  const privateVault = 'vault' in meta ? null : /^<!-- slipdex:private (\S+) -->\s*/.exec(text);
-  if (privateVault) {
-    text = text.replace(privateVault[0], '').trim();
-    meta = { ...meta, vault: privateVault[1], gated: true };
-  }
   const typedLinks = [];
   const typedTargets = new Set();
   for (const match of text.matchAll(/^[ \t]*[-*+][ \t]+([a-z_ -]+?)[ \t]+\[\[([^\]#|]+)(?:[#|][^\]]*)?\]\]/gim)) {
@@ -336,12 +331,22 @@ function stripManagedSlipdexBlocks(raw) {
     .trim();
 }
 
+/**
+ * Earlier versions also wrote entries of a private vault into rule files, with a mark below their headings.
+ * One mark makes the whole file private, because an export holds one vault and a mark is easily misplaced.
+ */
+function withoutPrivateMarks(body, meta) {
+  if ('vault' in meta || !privateMark.test(body)) return { body, meta };
+  const vault = /<!--\s*slipdex:private\s+(\S+)\s*-->/i.exec(body)?.[1];
+  return { body: body.replace(/<!--\s*slipdex:private\b[^>]*-->\s*/gi, ''), meta: { ...meta, gated: true, ...(vault ? { vault } : {}) } };
+}
+
 function markdownEntries(raw, format) {
-  const { meta, body: rawBody } = markdownParts(raw);
+  const { meta: fields, body: rawBody } = markdownParts(raw);
   const fullBody = stripManagedSlipdexBlocks(rawBody);
   const begin = fullBody.indexOf(startFence);
   const end = fullBody.indexOf(endFence, begin + startFence.length);
-  const body = begin >= 0 && end >= 0 ? fullBody.slice(begin + startFence.length, end).trim() : fullBody;
+  const { body, meta } = withoutPrivateMarks(begin >= 0 && end >= 0 ? fullBody.slice(begin + startFence.length, end).trim() : fullBody, fields);
   if (!body) return [];
   const rules = format === 'antigravity';
   const split = ['opencode', 'claude-memory', 'codex', 'legacy-cursor'].includes(format);
@@ -387,7 +392,8 @@ function makeCandidate(raw, file) {
         ? value.exportScope.trim()
         : null,
     acceptedAncestry: Array.isArray(value.acceptedAncestry) ? value.acceptedAncestry : [],
-    gated: [true, 'true'].includes(value.gated),
+    // Whether the entry comes from a private vault: yes, no, or null when the file does not say.
+    gated: [true, 'true'].includes(value.gated) ? true : [false, 'false'].includes(value.gated) ? false : null,
     sourceVault: [value.vault, value.slipdexVault].find((name) => typeof name === 'string' && name.trim()) ?? null,
     file, title: value.title ?? value.name, text: text.trim(),
     state: ['active', 'superseded', 'archived'].includes(value.state) ? value.state : supersededBy == null ? 'active' : 'superseded',
@@ -745,29 +751,45 @@ function hasPrivateContent(item) {
 
 /**
  * Where an entry belongs: in the vault that the caller chose, or else back in the one that the file names.
- * The file is not a permission. An agent gets no further with it than into its own projects, and an entry
- * from a private vault does not land in an open one unless the owner chose that vault.
- * `vaults` holds the vaults of this store by name.
+ * `vaults` holds the vaults that this store had before the import, and `privateInFile` names the ones that
+ * hold a private entry in the file.
+ *
+ * The owner decides. Only without a chosen vault, nothing private goes into an open one.
+ * An agent may bring in what is certainly open, and nothing else: the target is an open vault that was there
+ * before, and both the store and the file say that the entry is not private. What nobody says is not certain.
+ * One thing stays possible besides: with the owner's lease, an entry goes back into its own gated vault by name.
  */
-function vaultForItem(item, { chosenVault, vaults, ctx }) {
-  const byAgent = ctx.actor === 'agent';
+function vaultForItem(item, { chosenVault, vaults, privateInFile, ctx }) {
+  const byOwner = ['human', 'import'].includes(ctx.actor);
   const named = vaultInFile(item);
-  if (!chosenVault && ['sealed-journal', 'personal-profile'].includes(named)) throw denied(`The file names the protected vault "${named}"`);
-  const ownProjects = (ctx.projects ?? []).map((name) => `project:${slugifyProject(name)}`);
-  if (byAgent && !chosenVault && named.startsWith('project:') && !ownProjects.includes(named)) {
-    throw denied(`The file names "${named}", and you work in another project. Choose a vault with --vault, or let the owner import the file`);
-  }
   const vault = chosenVault ?? named;
-  const source = vaults.get(named);
-  const isPrivate = item.gated || Boolean(source && !isOpenVault(source));
   const target = vaults.get(vault);
-  if (isPrivate && target && isOpenVault(target) && (byAgent || !chosenVault)) {
-    throw denied(`The entry comes from a private vault, but "${vault}" is open to agents. ${byAgent ? 'Only the owner can decide that' : 'Choose a vault for this import (--vault)'}`);
+  const source = vaults.get(named);
+  const isProtected = ['sealed-journal', 'personal-profile'].includes(named);
+  const isPrivate = isProtected || item.gated === true || privateInFile.has(named) || Boolean(source && !isOpenVault(source));
+  if (isProtected && !chosenVault) throw denied(`The file names the protected vault "${named}", and only the owner can choose another one for it (--vault)`);
+  if (byOwner) {
+    if (isPrivate && !chosenVault && target && isOpenVault(target)) {
+      throw denied(`The entry comes from a private vault, but "${vault}" is open to agents. Choose a vault for this import (--vault)`);
+    }
+  } else {
+    const ownProjects = (ctx.projects ?? []).map((name) => `project:${slugifyProject(name)}`);
+    if (!chosenVault && named.startsWith('project:') && !ownProjects.includes(named)) {
+      throw denied(`The file names "${named}", and you work in another project. Choose a vault with --vault, or let the owner import the file`);
+    }
+    const backIntoItsOwnVault = chosenVault === named && target && target.encryptionTier !== 'open' && !isProtected;
+    if (backIntoItsOwnVault) return { isPrivate, vault }; // The store checks the lease when it writes.
+    if (isPrivate) throw denied(`The entry comes from the private vault "${named}", so only the owner can import it`);
+    if (item.sourceVault && item.gated !== false) {
+      throw denied(`The file does not say whether "${named}" was open or private, so only the owner can import it. Exports from this version say it`);
+    }
+    if (!target) throw denied(`The vault "${vault}" does not exist yet. An agent can only import into an open vault that is already there, so let the owner import the file`);
+    if (!isOpenVault(target)) throw denied(`The vault "${vault}" is private, so only the owner can import into it`);
   }
   // From `engineering` the classifier moves private content on to the private vault. The owner's own backup is
   // put back as it was, but a file can say anything, so its word is not enough when an agent imports it.
-  const trusted = item.sourceVault && !byAgent;
-  return !chosenVault && !trusted && vault.startsWith('project:') && hasPrivateContent(item) ? 'engineering' : vault;
+  const staysThere = byOwner && (chosenVault || item.sourceVault);
+  return { isPrivate, vault: !staysThere && vault.startsWith('project:') && hasPrivateContent(item) ? 'engineering' : vault };
 }
 
 function rememberCandidate(store, item, vault, allowSecret, ctx, recordIndex = 0) {
@@ -814,6 +836,7 @@ export function importExternal({
   const ingestion = { ...ctx, actor: effectiveActor, harness: ctx.harness || format };
   const vaults = new Map(store.listVaults({ sessionContext: ingestion }).map((entry) => [entry.name, entry]));
   if (!vaults.has('engineering')) vaults.set('engineering', { mode: 'read-write', encryptionTier: 'open' });
+  const privateInFile = new Set(items.filter((item) => item.gated === true).map(vaultInFile));
   const active = new Map();
   const seenDryNativeKeys = new Map();
   const resolved = new Map();
@@ -846,6 +869,16 @@ export function importExternal({
   };
   const run = () => {
     const details = [];
+    const targets = new Map();
+    const privateTargets = new Set();
+    forEachItem((item) => {
+      if (item.field) return;
+      const { vault: target, isPrivate } = vaultForItem(item, { chosenVault, vaults, privateInFile, ctx: ingestion });
+      targets.set(item, target);
+      if (isPrivate && !vaults.has(target)) privateTargets.add(target);
+    });
+    // A vault that is new here is private from its first entry on when any of its entries is.
+    if (dryRun !== true) for (const name of privateTargets) store.ensureVault(name, { mode: 'on-demand', encryptionTier: 'gated' }, ingestion);
     forEachItem((item, index) => {
       if (item.field) {
         if (dryRun === true || profileStore?.queueCandidate) {
@@ -855,12 +888,7 @@ export function importExternal({
         } else warnings.push('Skipped a profile field because no profile store is available.');
         return;
       }
-      const itemVault = vaultForItem(item, { chosenVault, vaults, ctx: ingestion });
-      if (item.gated && !vaults.has(itemVault)) {
-        const policy = { mode: 'on-demand', encryptionTier: 'gated' };
-        if (dryRun !== true) store.ensureVault(itemVault, policy, ingestion);
-        vaults.set(itemVault, policy);
-      }
+      const itemVault = targets.get(item);
       const routing = routePreview(item, itemVault);
       const entry = { title: previewText(item.title), text: previewText(item.text), vault: routing.vault };
       const history = extractCandidateHistory(item);
@@ -1129,12 +1157,12 @@ function frontmatter(fields) {
 
 /**
  * What a note or a rule file cannot show as text but must not lose: the vault that an import puts it back
- * into, the limits of a trial, and that a person checked or locked the entry. An import by an agent ignores the last two.
+ * into (always an open one, see `exportExternal`), the limits of a trial, and that a person checked or locked
+ * the entry. An import by an agent ignores the last two.
  */
 function portableDetails(slip, vault) {
   return {
-    vault, confidence: slip.confidence,
-    ...(slip.gated ? { gated: true } : {}),
+    vault, gated: false, confidence: slip.confidence,
     ...(slip.humanVerified ? { humanVerified: true } : {}),
     ...(slip.legacyLocked ? { legacyLocked: true } : {}),
     ...(slip.alternatives ? { alternatives: slip.alternatives } : {}),
@@ -1155,25 +1183,14 @@ function body(slip) {
 }
 
 const oneLine = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
-const safeFence = (value) => value.replaceAll(startFence, '&lt;!-- slipdex:start --&gt;').replaceAll(endFence, '&lt;!-- slipdex:end --&gt;');
+/** Text of an entry must not look like one of the marks that an import reads. */
+const safeFence = (value) => value.replaceAll(startFence, '&lt;!-- slipdex:start --&gt;').replaceAll(endFence, '&lt;!-- slipdex:end --&gt;')
+  .replace(new RegExp(privateMark, 'gi'), '&lt;!-- slipdex:private');
 const serializeLines = (records) => records.length ? records.map((record) => JSON.stringify(record)).join('\n') + '\n' : '';
-
-const entryHeading = /^#{1,6}[ \t](?!(?:Fix|Rationale)[ \t]*$).*$/gmi;
-
-/**
- * One entry in a rules file. The line below a heading says that it comes from a private vault, so that an import
- * does not open it to every agent. An import splits at every heading, so each one needs that line.
- */
-function ruleSection(slip) {
-  const title = `## ${oneLine(slip.title) || 'Memory'}\n\n`;
-  if (!slip.gated) return title + body(slip).replace(/^(\s*)<(?=!-- slipdex:private )/, '$1&lt;');
-  const mark = `<!-- slipdex:private ${slip.vault} -->`;
-  return `${title}${mark}\n\n${body(slip).replace(entryHeading, (heading) => `${heading}\n\n${mark}`)}`;
-}
 
 function ruleSections(slips, profile) {
   return [
-    ...slips.map(ruleSection),
+    ...slips.map((slip) => `## ${oneLine(slip.title) || 'Memory'}\n\n${body(slip)}`),
     ...(profile ? [`## Shared profile\n\n${JSON.stringify(profile)}`] : []),
   ].map(safeFence);
 }
@@ -1299,7 +1316,7 @@ function nativeRecords(slips, details, edges, profile) {
       return {
         type: 'slip',
         exportKey,
-        ...(slip.gated ? { gated: true } : {}),
+        gated: slip.gated,
         ...(detail?.importScope ? { exportScope: detail.importScope } : {}),
         ...(detail?.acceptedAncestry?.length ? { acceptedAncestry: detail.acceptedAncestry } : {}),
         slip: head,
@@ -1360,7 +1377,7 @@ function cursorRules(slips, vault, profile, filename) {
     return files;
   }
   if (filename && slips.length !== 1) {
-    files.set(filename, frontmatter({ description: 'Slipdex memory', globs: [], alwaysApply: false, slipdexManaged: true, slipdexVault: vault }) + '\n' + ruleSections(slips, profile).join('\n\n') + '\n');
+    files.set(filename, frontmatter({ description: 'Slipdex memory', globs: [], alwaysApply: false, slipdexManaged: true, slipdexVault: vault, gated: false }) + '\n' + ruleSections(slips, profile).join('\n\n') + '\n');
     return files;
   }
   if (filename) {
@@ -1465,6 +1482,14 @@ export function exportExternal({
   const projectVault = scope && scope !== 'global' ? `project:${scope}` : null;
   const effectiveVault = vault === 'engineering' && projectVault && availableVaults.some((entry) => entry.name === projectVault && entry.mode !== 'write-only')
     ? projectVault : vault;
+  const sourceVault = availableVaults.find((entry) => entry.name === effectiveVault);
+  const isPrivate = Boolean(sourceVault && !isOpenVault(sourceVault));
+  // The other formats are made for agents and other programs to read. So a private entry cannot get out through them.
+  if (isPrivate && format !== 'native-jsonl') {
+    throw new SlipdexError('PRIVATE_VAULT_EXPORT', `"${effectiveVault}" is a private vault. Its entries only go into a backup (native-jsonl), because other programs and agents read the ${format} files. Nothing was written.`, {
+      status: 403, exitCode: 2,
+    });
+  }
   const states = format === 'native-jsonl' ? ['active', 'superseded', 'archived'] : ['active'];
   // Agents read these files as rules, so a trial that has ended must not be in them. The other formats are copies of the memory.
   const readByAgents = ['codex', 'opencode', 'antigravity', 'cursor', 'claude-memory'].includes(format);
@@ -1476,9 +1501,7 @@ export function exportExternal({
       }
     }
   }
-  const sourceVault = availableVaults.find((entry) => entry.name === effectiveVault);
-  const gated = Boolean(sourceVault && !isOpenVault(sourceVault));
-  const slips = [...unique.values()].map((slip) => gated ? { ...slip, gated } : slip);
+  const slips = [...unique.values()].map((slip) => ({ ...slip, gated: isPrivate }));
   const profile = includeSharedProfile === true
     ? profileStore?.getAgentProjection?.({ offTheRecord: Boolean(ctx?.offTheRecord) || dryRun === true, sessionId: ctx?.sessionId })
     : null;

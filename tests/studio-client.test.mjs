@@ -594,6 +594,20 @@ test('An import leaves the vault to the file unless the owner picks one', async 
   assert.equal(client.run('reportVaults({ preview: [{ vault: "engineering" }] })'), '');
 });
 
+test('Studio writes a private vault only into a backup', async () => {
+  const client = recordingClient(() => ({ body: { dryRun: true, exportedCount: 2, targetPath: 'x' } }), { discoveredSources: [], vaults: [{ name: 'ops', mode: 'on-demand', encryptionTier: 'gated' }] });
+  const page = client.byId('transfer');
+  client.run('active = "transfer"; renderTransfer()');
+  page.control('vault').value = 'ops';
+  page.control('format').value = 'codex';
+  await page.submit();
+  assert.equal(client.sent.length, 0);
+  assert.match(page.texts('.form-error').join() + client.byId('toast').textContent, /ops is private, and agents and other programs read these files/);
+  page.control('format').value = 'native-jsonl';
+  await page.submit();
+  assert.deepEqual([client.sent.pop().body.format, page.control('vault').value], ['native-jsonl', 'ops']);
+});
+
 test('Review says what an agent wants to do with a card', () => {
   const node = { id: 1, vault: 'engineering', title: 'One', state: 'active' };
   const wants = (candidate, extra) => {

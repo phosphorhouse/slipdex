@@ -79,7 +79,7 @@ test('an agent import cannot change a pinned entry that it brings back', (t) => 
   const { folder, store } = openStores(t);
   const file = path.join(folder, 'rows.jsonl');
   const write = (texts) => fs.writeFileSync(file, `${JSON.stringify({
-    exportKey: 'theme', vault: 'engineering', id: 1, text: texts.at(-1), pinned: true, revisions: texts.map((text, index) => ({ rev: index + 1, text, pinned: true })),
+    exportKey: 'theme', vault: 'engineering', gated: false, id: 1, text: texts.at(-1), pinned: true, revisions: texts.map((text, index) => ({ rev: index + 1, text, pinned: true })),
   })}\n`);
   write(['Use a violet theme']);
   importExternal({ store, sourcePath: file, format: 'native-jsonl', ctx: { ...human, actor: 'import' } });

@@ -124,6 +124,9 @@ function renderTransfer() {
           const path = clean(data.get('targetPath'));
           const dryRun = data.has('dryRun');
           if (!dryRun) requireWrite();
+          const chosen = all(state.vaults).find((entry) => entry.name === vault);
+          const isPrivate = chosen && !(chosen.mode === 'read-write' && chosen.encryptionTier === 'open');
+          if (name === 'export' && isPrivate && format !== 'native-jsonl') throw new Error(t('transfer.privateVault', { vault: vaultLabel(vault) }));
           const result = mode !== 'live' ? { dryRun: true, demo: true,
             ...(name === 'export' ? { exportedCount: staticSlips().filter((slip) => vaultOf(slip) === vault && statusOf(slip) === 'active').length, targetPath: path } : { imported: 0 }) }
             : name === 'export' ? await api('/interop/export', 'POST', { targetPath: path, format, vault, includeSharedProfile: data.has('includeSharedProfile'), dryRun })

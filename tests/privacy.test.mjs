@@ -66,13 +66,15 @@ test('an export goes back into the vaults it came from', (t) => {
 
   for (const format of ['native-jsonl', 'obsidian', 'mcp-memory', 'claude-memory', 'cursor']) {
     const target = openStore(t);
-    for (const vault of ['project:shop', 'ops']) {
+    // The formats that agents read do not take a private vault at all.
+    const vaults = format === 'native-jsonl' ? ['ops', 'project:shop'] : ['project:shop'];
+    for (const vault of vaults) {
       const out = path.join(source.folder, `${format}-${vault.replace(':', '-')}`);
       exportExternal({ store: source.store, targetPath: out, format, vault, ctx: human });
       const sourcePath = format === 'cursor' ? path.join(out, '.cursor', 'rules') : out;
       importExternal({ store: target.store, sourcePath, format, ctx: importer });
     }
-    assert.deepEqual([...new Set(vaultsWith(target.store).map(([name]) => name))].sort(), ['ops', 'project:shop'], format);
+    assert.deepEqual([...new Set(vaultsWith(target.store).map(([name]) => name))].sort(), vaults, format);
     assert.deepEqual(recalled(target.store, 'ledger', { project: 'blog' }), [], format);
   }
 });
@@ -84,60 +86,15 @@ test('an agent cannot use a file to get into another project or around the priva
     for (const dryRun of [true, false]) assert.throws(() => load([row], { dryRun }), { code: 'VAULT_ACCESS_DENIED' });
   }
   assert.equal(store.listVaults({ sessionContext: human }).some(({ name }) => name === 'project:blog'), false);
-  assert.equal(load([{ vault: 'project:blog', text: 'Use green buttons' }], { vault: 'project:blog' }).imported, 1, 'naming the project on purpose still works');
+  store.ensureVault('project:blog', { mode: 'read-write', encryptionTier: 'open' }, human);
+  store.ensureVault('project:shop', { mode: 'read-write', encryptionTier: 'open' }, human);
+  assert.equal(load([{ vault: 'project:blog', gated: false, text: 'Use green buttons' }], { vault: 'project:blog' }).imported, 1, 'naming the project on purpose still works');
 
   const note = 'Roleplay character for the weekend';
-  load([{ vault: 'project:shop', domain: 'hobby', tags: ['hobby'], text: note }, { vault: 'project:shop', text: 'The shop closes at ten' }]);
+  load([{ vault: 'project:shop', gated: false, domain: 'hobby', tags: ['hobby'], text: note }, { vault: 'project:shop', gated: false, text: 'The shop closes at ten' }]);
   importExternal({ store, sourcePath: writeRows(folder, [{ id: 7, text: 'Normal weekly job', revisions: [{ rev: 1, text: note, domain: 'hobby', tags: ['hobby'] }, { rev: 2, text: 'Normal weekly job' }] }]),
     format: 'native-jsonl', ctx: importer });
   assert.deepEqual(vaultsWith(store).sort(), [['hobby', 'Normal weekly job'], ['hobby', note], ['project:blog', 'Use green buttons'], ['project:shop', 'The shop closes at ten']]);
-});
-
-test('an entry from a private vault stays private after an export and an import', (t) => {
-  for (const [vault, formats] of [['ops', ['native-jsonl', 'obsidian', 'mcp-memory', 'claude-memory', 'cursor', 'codex', 'opencode', 'antigravity']], ['project:shop', ['native-jsonl', 'codex']]]) {
-    const source = openStore(t);
-    source.store.ensureVault(vault, { mode: 'on-demand', encryptionTier: 'gated' }, human);
-    source.store.rememberSlip({ vault, text: 'Legacy ledger software' }, human);
-    for (const format of formats) {
-      const target = openStore(t);
-      const out = path.join(source.folder, format);
-      exportExternal({ store: source.store, targetPath: out, format, vault, ctx: human });
-      const load = (options) => importExternal({ store: target.store, sourcePath: format === 'cursor' ? path.join(out, '.cursor', 'rules') : out, format, ctx: importer, ...options });
-      assert.throws(() => load({ vault: 'engineering', ctx: inShop }), { code: 'VAULT_ACCESS_DENIED' }, format);
-      load();
-      assert.deepEqual(vaultsWith(target.store), [[vault, 'Legacy ledger software']], format);
-      assert.deepEqual(recalled(target.store, 'ledger', { project: 'shop' }), [], format);
-    }
-  }
-  const open = openStore(t);
-  open.store.rememberSlip({ vault: 'project:shop', text: 'The shop closes at ten' }, human);
-  const file = writeRows(open.folder, [{ vault: 'project:shop', gated: true, text: 'Legacy ledger software' }]);
-  assert.throws(() => importExternal({ store: open.store, sourcePath: file, format: 'native-jsonl', ctx: importer }), { code: 'VAULT_ACCESS_DENIED' });
-  assert.equal(importExternal({ store: open.store, sourcePath: file, format: 'native-jsonl', vault: 'project:shop', ctx: importer }).imported, 1, 'the owner decides');
-});
-
-test('only the export itself can mark an entry as private in a rule file', (t) => {
-  const mark = '<!-- slipdex:private ops -->';
-  const open = openStore(t);
-  const texts = [`Export writes ${mark} before each private entry`, `${mark} is what the export writes first`];
-  for (const text of texts) open.store.rememberSlip({ title: 'How the export marks entries', text }, human);
-  const secret = openStore(t);
-  secret.store.ensureVault('ops', { mode: 'on-demand', encryptionTier: 'gated' }, human);
-  secret.store.rememberSlip({ vault: 'ops', title: 'Ledger notes', text: 'The old ledger runs at night\n\n## Access\n\nThe ledger key rotates on Monday' }, human);
-  for (const format of ['codex', 'opencode', 'antigravity', 'cursor', 'claude-memory']) {
-    const load = (source, vault) => {
-      const target = openStore(t);
-      const out = path.join(source.folder, format);
-      exportExternal({ store: source.store, targetPath: out, format, vault, ctx: human });
-      importExternal({ store: target.store, sourcePath: format === 'cursor' ? path.join(out, '.cursor', 'rules') : out, format, ctx: importer });
-      return vaultsWith(target.store);
-    };
-    const kept = load(open, 'engineering');
-    assert.deepEqual(kept.map(([name]) => name), ['engineering', 'engineering'], format);
-    assert.ok(kept.every(([, text]) => text.includes('slipdex:private ops')), format);
-    const entries = load(secret, 'ops');
-    assert.ok(entries.length > 0 && entries.every(([name, text]) => name === 'ops' && !text.includes('slipdex:private')), format + ': every part of a private entry stays private');
-  }
 });
 
 test('a list of packs names the file of the right project', (t) => {
@@ -326,6 +283,119 @@ test('the Studio demo reads and writes only its own sample folder', async (t) =>
 });
 
 const gatedPolicy = { mode: 'on-demand', encryptionTier: 'gated' };
+
+test('an agent imports only entries that are known to be open into a vault that is known to be open', (t) => {
+  const { folder, store, leaseManager } = openStore(t);
+  store.ensureVault('ops', gatedPolicy, human);
+  store.ensureVault('notes', { mode: 'on-demand', encryptionTier: 'open' }, human);
+  store.rememberSlip({ vault: 'project:shop', text: 'The shop closes at ten' }, human);
+  const file = (rows) => writeRows(folder, rows);
+  const load = (rows, vault, ctx = inShop) => importExternal({ store, sourcePath: file(rows), format: 'native-jsonl', vault, ctx });
+  const open = { vault: 'engineering', gated: false, text: 'Harmless first entry' };
+  const secret = { vault: 'ops', gated: true, text: 'The ledger key rotates on Monday' };
+  const refused = {
+    'a vault that does not exist yet': [[open], 'project:leak'],
+    'a vault that an earlier row would create': [[open, secret], 'project:leak'],
+    'a private entry': [[secret], 'engineering'],
+    'a private vault here, also without a mark': [[{ vault: 'ops', text: 'Old export' }], 'engineering'],
+    'a private vault here, whatever the file says': [[{ vault: 'ops', gated: false, text: 'Edited export' }], 'engineering'],
+    'the diary': [[{ vault: 'sealed-journal', gated: false, text: 'Dear diary' }], 'engineering'],
+    'the profile': [[{ vault: 'personal-profile', gated: false, text: 'My name' }], 'engineering'],
+    'an old export that does not say whether its vault was open': [[{ vault: 'elsewhere', text: 'Old export' }], 'engineering'],
+    'the same without a chosen vault': [[{ vault: 'project:shop', text: 'Old export' }], undefined],
+    'a private target': [[open], 'ops'],
+    'a vault with the same name that needs no lease here': [[{ vault: 'notes', gated: true, text: 'Private elsewhere' }], 'notes'],
+  };
+  for (const [name, [rows, vault]] of Object.entries(refused)) {
+    assert.throws(() => load(rows, vault), { code: 'VAULT_ACCESS_DENIED', message: /owner/ }, name);
+  }
+  assert.deepEqual(vaultsWith(store), [['project:shop', 'The shop closes at ten']]);
+  assert.equal(store.listVaults({ sessionContext: human }).some(({ name }) => name === 'project:leak'), false);
+
+  assert.equal(load([open, { text: 'A row that names no vault' }]).imported, 2);
+  assert.equal(load([{ vault: 'project:shop', gated: false, text: 'The shop opens at eight' }]).imported, 1);
+  // An entry goes back into its own private vault only by name and with a lease that the owner gave.
+  assert.throws(() => load([secret], 'ops'), { status: 403 });
+  leaseManager.grantLease({ vault: 'ops', sessionId: inShop.sessionId, scope: 'read-write', ttlMs: 600_000, actor: 'human' });
+  assert.throws(() => load([secret]), { code: 'VAULT_ACCESS_DENIED' });
+  assert.throws(() => load([secret], 'engineering'), { code: 'VAULT_ACCESS_DENIED' });
+  assert.equal(load([secret], 'ops').imported, 1);
+  const privateShop = [{ vault: 'project:shop', gated: true, text: 'The till code of the shop' }];
+  assert.throws(() => load(privateShop, undefined, importer), { code: 'VAULT_ACCESS_DENIED', message: /--vault/ });
+  assert.equal(load(privateShop, 'project:shop', importer).imported, 1, 'the owner decides');
+});
+
+test('a vault that an import creates is private as soon as one of its entries is', (t) => {
+  for (const vault of [undefined, 'project:new']) {
+    const { folder, store } = openStore(t);
+    const rows = [{ vault: 'project:old', text: 'A harmless first entry' }, { vault: 'project:old', gated: true, text: 'The ledger key rotates on Monday' }];
+    for (const dryRun of [true, false]) importExternal({ store, sourcePath: writeRows(folder, rows), format: 'native-jsonl', vault, dryRun, ctx: importer });
+    const name = vault ?? 'project:old';
+    assert.deepEqual(vaultsWith(store).map(([vaultName]) => vaultName), [name, name]);
+    assert.deepEqual(recalled(store, 'ledger harmless', { project: name.slice(8) }), []);
+  }
+});
+
+test('only a JSONL backup carries private entries', (t) => {
+  const { folder, store } = openStore(t);
+  for (const vault of ['ops', 'project:secret-shop']) {
+    store.ensureVault(vault, gatedPolicy, human);
+    for (const text of ['Intro line\n\n## \n\nThe ledger key rotates on Monday', 'Second ledger entry']) store.rememberSlip({ vault, text }, human);
+    for (const [format, name] of [['codex', 'AGENTS.md'], ['opencode', 'AGENTS.md'], ['antigravity', 'rules'], ['cursor', 'rules'], ['cursor', 'rules.mdc'], ['cursor', '.cursorrules'], ['claude-memory', 'memory'], ['obsidian', 'notes'], ['mcp-memory', 'graph']]) {
+      const out = path.join(folder, `${format}-${vault.replace(':', '-')}`, name);
+      for (const dryRun of [true, false]) {
+        assert.throws(() => exportExternal({ store, targetPath: out, format, vault, dryRun, ctx: human }), { code: 'PRIVATE_VAULT_EXPORT', message: /native-jsonl/ }, `${format} ${name}`);
+      }
+      assert.equal(fs.existsSync(out), false, `${format} ${name}`);
+    }
+    const target = openStore(t);
+    const file = path.join(folder, `${vault.replace(':', '-')}.jsonl`);
+    exportExternal({ store, targetPath: file, format: 'native-jsonl', vault, ctx: human });
+    assert.throws(() => importExternal({ store: target.store, sourcePath: file, format: 'native-jsonl', vault: 'engineering', ctx: inShop }), { code: 'VAULT_ACCESS_DENIED' });
+    importExternal({ store: target.store, sourcePath: file, format: 'native-jsonl', ctx: importer });
+    assert.deepEqual(vaultsWith(target.store).map(([name]) => name), [vault, vault]);
+    assert.deepEqual(recalled(target.store, 'ledger', { project: 'secret-shop' }), []);
+  }
+});
+
+test('a rule file from an earlier version with a private mark anywhere is private as a whole', (t) => {
+  const mark = '<!-- slipdex:private ops -->';
+  const section = `## Ledger\n\n${mark}\n\nIntro line\n\n## \n\n${mark}\n\nThe ledger key rotates on Monday`;
+  const rules = `## Harmless\n\nThe first entry has no mark\n\n${section}`;
+  const files = {
+    codex: ['AGENTS.md', `# Mine\n\n<!-- slipdex:start -->\n\n${rules}\n\n<!-- slipdex:end -->\n`],
+    antigravity: ['rules.md', `---\ntrigger: "always_on"\n---\n\n${rules}\n`],
+    cursor: ['rules.mdc', `---\ndescription: "Slipdex memory"\nslipdexManaged: true\nslipdexVault: "ops"\n---\n\n${rules}\n`],
+    'claude-memory': ['MEMORY.md', `${rules}\n`],
+  };
+  for (const [format, [name, content]] of Object.entries(files)) {
+    const { folder, store } = openStore(t);
+    const sourcePath = path.join(folder, name);
+    fs.writeFileSync(sourcePath, content);
+    assert.throws(() => importExternal({ store, sourcePath, format, vault: 'engineering', ctx: inShop }), { code: 'VAULT_ACCESS_DENIED' }, format);
+    importExternal({ store, sourcePath, format, ctx: importer });
+    const entries = vaultsWith(store);
+    assert.ok(entries.length > 0 && entries.every(([vault, text]) => vault === 'ops' && !text.includes('slipdex:private')), format);
+    assert.deepEqual(recalled(store, 'ledger key'), [], format);
+  }
+});
+
+test('an open entry may talk about the private mark, in any place', (t) => {
+  const mark = '<!-- slipdex:private ops -->';
+  const { folder, store } = openStore(t);
+  for (const text of [`Export wrote ${mark} before each entry`, `${mark} came first`, `Overview line\n\n## Format example\n\n${mark}\n\nThis is normal documentation.`]) {
+    store.rememberSlip({ title: `How the ${mark} worked`, text }, human);
+  }
+  for (const [format, name] of [['codex', 'AGENTS.md'], ['opencode', 'AGENTS.md'], ['antigravity', 'rules'], ['cursor', '.cursor'], ['cursor', 'rules.mdc'], ['claude-memory', 'memory'], ['obsidian', 'notes']]) {
+    const target = openStore(t);
+    const out = path.join(folder, format, name);
+    exportExternal({ store, targetPath: out, format, ctx: human });
+    importExternal({ store: target.store, sourcePath: out, format, ctx: agent });
+    const entries = vaultsWith(target.store);
+    assert.ok(entries.length > 0 && entries.every(([vault]) => vault === 'engineering'), `${format} ${name}`);
+    assert.ok(entries.some(([, text]) => text.includes('slipdex:private ops')), `${format} ${name}`);
+  }
+});
 
 test('a project vault that is not open needs its name, also with a lease and inside its own folder', (t) => {
   for (const policy of [gatedPolicy, { mode: 'on-demand', encryptionTier: 'open' }, { mode: 'read-write', encryptionTier: 'gated' }]) {
