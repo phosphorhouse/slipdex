@@ -232,6 +232,7 @@
     ['proposal.noVersion', 'This version was not stored.', 'Bu sürüm saklanmamış.'],
     ['proposal.links', 'Links that come with it', 'Birlikte gelen bağlantılar'],
     ['proposal.linkWaits', 'Waits for the other card to be accepted', 'Diğer kartın kabul edilmesini bekliyor'],
+    ['proposal.linkDates', 'Valid from: {from}. Until: {until}.', 'Başlangıç: {from}. Bitiş: {until}.'],
     ['proposal.linkNote', 'Note on the link: {note}', 'Bağlantı notu: {note}'],
     ['proposal.accept', 'Accept', 'Kabul et'],
     ['proposal.replace', 'Replace the card', 'Kartı değiştir'],

@@ -18,6 +18,7 @@ All notable changes to Slipdex are documented in this file.
 - **Pinned entries belong to the owner:** An agent that wants to change, archive, replace or restore a pinned entry creates a suggestion, as it already did for checked entries.
 - **Agents see their own project only:** Suggestions, audits, counts, packs and the start-up summary leave out other projects. `--vault project:<slug>` still opens one by name.
 - **An import without `--vault` puts each entry back where it belongs,** and is saved completely or not at all. A broken line in a backup stops the import. An agent only gets into its own project this way.
+- **A search inside a project folder covers that project,** as the access rules say. Before, `recall` and `context-pack` needed `--project`.
 - **Private vaults stay private in copies:** An export notes that an entry comes from a private vault. An import does not put it into an open one unless the owner chooses that vault.
 - **`compact`, `vault list`, `packs sync` and `doctor` leave other projects alone** when an agent runs them. Naming a project with `--vault` still works for `compact`.
 - **`supersede` keeps what you do not name:** Files, alternatives, tags, fix, rationale, pin and end date come over from the old entry.
@@ -35,6 +36,9 @@ All notable changes to Slipdex are documented in this file.
 - A question without a subject, such as "what did we decide", returns nothing instead of unrelated entries.
 - `--verified` searches all checked entries and not only the first matches.
 - A large import is about four times as fast.
+- Two processes can create the same vault at the same moment.
+- Checked and locked entries, link notes and link dates survive every export format that can carry them. A new export into the same Claude Memory folder removes notes that Slipdex wrote and that nobody changed since.
+- A word in a question matches word forms and not every word that starts the same: "soft" no longer finds "software", and Turkish nouns are found in every case.
 - Expired entries no longer appear in search, memory packs and the start-up summary.
 - The start-up summary shows newly pinned rules, the pack of the current project and the next step of the last handoff.
 - Audits, conflict checks and the suggestion inbox cover every readable vault, not only `engineering`.

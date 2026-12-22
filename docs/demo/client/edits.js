@@ -19,17 +19,17 @@ const yesNo = (value) => t(value ? 'value.yes' : 'value.no');
 const joined = (values) => all(values).join(', ') || t('value.none');
 const stateLabels = { active: 'cards.show.use', superseded: 'status.superseded', archived: 'status.archived' };
 
-/** Everything besides the text that a change can touch: its name, and its value in words. */
+/** Everything besides the text that a change can touch: its name, its value in words, and what a missing value stands for. */
 const cardFacts = {
-  kind: ['card.kind', (value) => enumLabel(value || 'fact')],
-  domain: ['card.subject', (value) => value || 'general'],
-  tags: ['card.tags', joined],
-  files: ['card.files', joined],
-  pinned: ['card.pinned', yesNo],
-  tentative: ['card.tentative', yesNo],
-  expiresAt: ['form.limit', (value) => value ? when(value) : t('form.noLimit')],
-  confidence: ['card.confidence', (value) => new Intl.NumberFormat(uiLang, { style: 'percent', maximumFractionDigits: 2 }).format(value ?? 0.9)],
-  state: ['card.state', (value = 'active') => stateLabels[value] ? t(stateLabels[value]) : value],
+  kind: ['card.kind', (value) => enumLabel(value || 'fact'), 'fact'],
+  domain: ['card.subject', (value) => value || 'general', 'general'],
+  tags: ['card.tags', joined, []],
+  files: ['card.files', joined, []],
+  pinned: ['card.pinned', yesNo, false],
+  tentative: ['card.tentative', yesNo, false],
+  expiresAt: ['form.limit', (value) => value ? when(value) : t('form.noLimit'), null],
+  confidence: ['card.confidence', (value) => new Intl.NumberFormat(uiLang, { style: 'percent', maximumFractionDigits: 2 }).format(value ?? 0.9), 0.9],
+  state: ['card.state', (value = 'active') => stateLabels[value] ? t(stateLabels[value]) : value, 'active'],
 };
 
 const without = (item, known) => Object.entries(item || {}).filter(([key]) => !known.includes(key));
@@ -101,8 +101,11 @@ function proposalDiff(proposal, base, head) {
   const textChanges = isNew || ['title', ...textParts.map(([key]) => key)].some((key) => (before[key] || '') !== (after[key] || ''));
   const archives = effect === 'archive' || (!isNew && after.state === 'archived' && statusOf(before) !== 'archived');
   const retires = !isNew && after.state === 'superseded' && statusOf(before) !== 'superseded';
-  const facts = Object.entries(cardFacts).map(([key, [label, say]]) => {
-    const [old, next] = [before && say(before[key]), say(after[key])];
+  const facts = Object.entries(cardFacts).map(([key, [label, say, missing]]) => {
+    let [old, next] = [before && say(before[key]), say(after[key])];
+    // Two values can read the same, such as two times in one minute. Then the page shows exactly what is stored.
+    const [oldValue, newValue] = [before, after].map((item) => JSON.stringify(key === 'expiresAt' && item?.[key] ? new Date(item[key]) : item?.[key] || missing));
+    if (!isNew && old === next && oldValue !== newValue) [old, next] = [oldValue, newValue];
     const shown = isNew ? ['kind', 'domain'].includes(key) || next !== say(undefined) : old !== next && !(key === 'state' && (archives || retires));
     return shown && [t(label), old, next];
   }).filter(Boolean);
@@ -134,6 +137,7 @@ function proposalDiff(proposal, base, head) {
     ]))] : [text(t('proposal.nothingElse'))]),
     ...(links.length ? [el('h3', { text: t('proposal.links') }), el('ul', { className: 'plain-list' }, links.map((edge) => el('li', {}, [
       text(titleByRef(vaultOf(proposal), edge.fromId) + ' → ' + titleByRef(vaultOf(proposal), edge.toId) + ' (' + linkLabel(edge.edgeKind || 'relates_to') + ')'),
+      (edge.validFrom || edge.validUntil) && text(t('proposal.linkDates', { from: when(edge.validFrom) || t('value.none'), until: when(edge.validUntil) || t('form.noLimit') })),
       linkNote(edge) && text(t('proposal.linkNote', { note: linkNote(edge) })),
       edge.requiresCompanionApproval && text(t('proposal.linkWaits'), 'muted'),
     ])))] : []),
