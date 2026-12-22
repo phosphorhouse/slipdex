@@ -233,3 +233,26 @@ test('a checked entry stays checked when the owner brings it back, in every form
   for (const format of ['claude-memory', 'cursor']) importFrom(store, path.join(folder, format), format);
   assert.equal(active(store).length, 1);
 });
+
+test('links stay inside their own file and vault when several files use the same ids', (t) => {
+  const { folder } = openStore(t);
+  const files = path.join(folder, 'files');
+  for (const project of ['shop', 'blog']) {
+    const { store } = openStore(t);
+    const vault = `project:${project}`;
+    for (const text of [`Backup retention policy of the ${project}`, `Rainbow deployment flags of the ${project}`]) store.rememberSlip({ vault, text }, human);
+    store.linkSlips(vault, { fromId: 1, toId: 2, edgeKind: 'relates_to', label: project }, human);
+    exportExternal({ store, targetPath: path.join(files, `${project}.jsonl`), format: 'native-jsonl', vault, ctx: human });
+  }
+  const joined = path.join(folder, 'joined.jsonl');
+  fs.writeFileSync(joined, fs.readdirSync(files).map((name) => fs.readFileSync(path.join(files, name), 'utf8')).join(''));
+  for (const sourcePath of [files, joined]) {
+    const { store } = openStore(t);
+    const report = importFrom(store, sourcePath, 'native-jsonl');
+    assert.deepEqual([report.imported, report.edgesImported, report.warnings], [4, 2, []]);
+    for (const project of ['shop', 'blog']) {
+      const from = active(store, `project:${project}`).find(({ text }) => text.startsWith('Backup'));
+      assert.deepEqual(store.getSlip(`project:${project}`, from.id, human).edges.map(({ label }) => label), [project]);
+    }
+  }
+});

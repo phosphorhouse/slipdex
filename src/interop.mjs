@@ -418,7 +418,7 @@ function addJson(data, file, state, projects = new Map()) {
     const edge = data.edge ?? data;
     state.edges.push({
       from: edge.fromId ?? edge.from, to: edge.toId ?? edge.to, kind: edge.edgeKind ?? edge.relationType,
-      label: edge.label, validFrom: edge.validFrom, validUntil: edge.validUntil,
+      label: edge.label, validFrom: edge.validFrom, validUntil: edge.validUntil, file, vault: edge.vault,
     });
     return;
   }
@@ -621,18 +621,26 @@ function edgeKind(kind) {
 }
 
 function resolveEdges(items, edges, root) {
+  // Notes link to each other by name across the whole folder. The ids in a JSON file count only in that file and vault.
   const aliases = new Map();
+  const aliasKey = (alias, scope) => JSON.stringify([...scope, String(alias).toLowerCase()]);
   const positions = new Map(items.map((item, index) => [item, index]));
   for (const item of items) {
     const relative = path.relative(root, item.file).replaceAll('\\', '/').replace(/\.md$/i, '');
     for (const alias of [item.id, item.title, relative, path.posix.basename(relative)]) {
       if (alias == null) continue;
-      const key = String(alias).toLowerCase();
-      if (!aliases.has(key)) aliases.set(key, item);
+      for (const scope of [[], [item.file], [item.file, item.sourceVault]]) {
+        const key = aliasKey(alias, scope);
+        if (!aliases.has(key)) aliases.set(key, item);
+      }
     }
   }
-  const resolve = (value) => object(value) ? value : aliases.get(String(value).replace(/\.md$/i, '').toLowerCase());
-  const resolved = edges.map((edge) => ({ ...edge, from: resolve(edge.from), to: resolve(edge.to), kind: edgeKind(edge.kind) }));
+  const resolve = (value, ...scope) => aliases.get(aliasKey(String(value).replace(/\.md$/i, ''), scope));
+  const endpoint = (value, { file, vault }) => {
+    if (object(value)) return value;
+    return vault == null ? resolve(value, file) : resolve(value, file, vault) ?? resolve(value, file, null);
+  };
+  const resolved = edges.map((edge) => ({ ...edge, from: endpoint(edge.from, edge), to: endpoint(edge.to, edge), kind: edgeKind(edge.kind) }));
   const pair = (from, to) => `${positions.get(from)}:${positions.get(to)}`;
   const explicit = new Set(resolved.map(({ from, to }) => pair(from, to)));
   for (const item of items) {
