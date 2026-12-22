@@ -7,7 +7,7 @@ All notable changes to Slipdex are documented in this file.
 ### Added
 - **Studio rebuilt around cards:** The first view lists all cards of every vault, newest first, next to one open card that answers whether it is still true, where it came from and whether agents use it. Review collects agent suggestions, contradictions, expired cards and lookalikes. "What agents see" shows the exact start-up summary and search answer. Map, personal details, vaults, sessions, import and export, and settings are under More. Former addresses (`#constellation`, `#slips`, `#hygiene`) still work.
 - **`GET /api/v1/cards` and `GET /api/v1/start-summary`:** A newest-first list over all readable vaults with filters, and the start-up summary of a project.
-- **"Both are right":** A pair of cards that only looks like a contradiction can be settled, and it does not come up again.
+- **"Both are right":** A pair of cards that only looks like a contradiction can be settled, and it does not come up again. Only a person can settle a pair, and it also works for cards that are already linked.
 - **`slipdex audit <file|folder>`:** Checks a rules file for secrets and weak entries.
 - **Recall fixture (`tests/fixtures`):** Loosely worded English and Turkish questions with expected answers.
 

@@ -84,10 +84,13 @@ const HYGIENE_PROMPT_INSTRUCTIONS = {
   'BRAIN-009': ['Confirm whether this older or tentative entry was superseded by newer guidance; archive, supersede, or verify it.', '--text "<updated verified guidance>"'],
 };
 
-/** Pairs that a person already judged compatible, as `smallerId:largerId`. */
+/** Pairs that a person already judged compatible, as `smallerId:largerId`. The same label from an agent does not count. */
 function settledPairs(db) {
   const rows = db
-    .prepare("SELECT from_id, to_id FROM memory_edges WHERE edge_kind = 'relates_to' AND label = ? AND invalidated_at IS NULL")
+    .prepare(
+      `SELECT e.from_id, e.to_id FROM memory_edges e JOIN origins o ON o.origin_id = e.origin_id
+       WHERE e.edge_kind = 'relates_to' AND e.label = ? AND e.invalidated_at IS NULL AND o.source_actor = 'human'`
+    )
     .all(BOTH_RIGHT_LABEL);
   return new Set(rows.map((row) => pairKey(Number(row.from_id), Number(row.to_id))));
 }
@@ -5337,11 +5340,18 @@ export function createSlipdexStore(opts = {}) {
           );
         }
 
-        if (existing) {
+        // Two entries can hold only one link of a kind per direction, often one that was made automatically.
+        // The decision of a person takes over that link; otherwise it would be lost without a word.
+        const settles = edgeKind === 'relates_to' && label === BOTH_RIGHT_LABEL && prov.sourceActor === 'human';
+        if (existing && !settles) {
           return formatEdgeRow(existing, vaultMeta.name);
         }
 
         const originId = insertOrigin(db, prov, now);
+        if (existing) {
+          db.prepare('UPDATE memory_edges SET label = ?, invalidated_at = NULL, origin_id = ? WHERE edge_id = ?').run(label, originId, existing.edge_id);
+          return formatEdgeRow({ ...existing, label, invalidated_at: null, origin_id: originId }, vaultMeta.name);
+        }
         const edgeId = `edge_${crypto.randomUUID().replace(/-/g, '')}`;
         db.prepare(
           `INSERT INTO memory_edges(edge_id, from_id, to_id, edge_kind, label, valid_from, valid_until, invalidated_at, origin_id, created_at)
