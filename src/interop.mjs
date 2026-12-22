@@ -331,12 +331,19 @@ function stripManagedSlipdexBlocks(raw) {
     .trim();
 }
 
+/** Whether a file calls an entry private: yes, no, or null when it does not say. A value that nobody can read counts as yes. */
+function gatedValue(value) {
+  if (value == null || value === '') return null;
+  return ![false, 'false'].includes(value);
+}
+
 /**
  * Earlier versions also wrote entries of a private vault into rule files, with a mark below their headings.
  * One mark makes the whole file private, because an export holds one vault and a mark is easily misplaced.
+ * Only a file that says itself that it is open may contain the mark as normal text.
  */
 function withoutPrivateMarks(body, meta) {
-  if ('vault' in meta || !privateMark.test(body)) return { body, meta };
+  if (gatedValue(meta.gated) === false || !privateMark.test(body)) return { body, meta };
   const vault = /<!--\s*slipdex:private\s+(\S+)\s*-->/i.exec(body)?.[1];
   return { body: body.replace(/<!--\s*slipdex:private\b[^>]*-->\s*/gi, ''), meta: { ...meta, gated: true, ...(vault ? { vault } : {}) } };
 }
@@ -392,8 +399,7 @@ function makeCandidate(raw, file) {
         ? value.exportScope.trim()
         : null,
     acceptedAncestry: Array.isArray(value.acceptedAncestry) ? value.acceptedAncestry : [],
-    // Whether the entry comes from a private vault: yes, no, or null when the file does not say.
-    gated: [true, 'true'].includes(value.gated) ? true : [false, 'false'].includes(value.gated) ? false : null,
+    gated: gatedValue(value.gated),
     sourceVault: [value.vault, value.slipdexVault].find((name) => typeof name === 'string' && name.trim()) ?? null,
     file, title: value.title ?? value.name, text: text.trim(),
     state: ['active', 'superseded', 'archived'].includes(value.state) ? value.state : supersededBy == null ? 'active' : 'superseded',

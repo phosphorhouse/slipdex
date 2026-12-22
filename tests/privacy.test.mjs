@@ -380,6 +380,21 @@ test('a rule file from an earlier version with a private mark anywhere is privat
   }
 });
 
+test('a private mark counts unless the file says that it is open', (t) => {
+  const { folder, store } = openStore(t);
+  const body = '## \n\n<!-- slipdex:private ops -->\n\nThe ledger key rotates on Monday\n';
+  for (const fields of ['', '---\nvault:\n---\n\n', '---\nvault: engineering\n---\n\n', '---\ngated:\nvault: ""\n---\n\n', '---\nvault: engineering\ngated: yes\n---\n\n']) {
+    for (const [format, name] of [['codex', 'AGENTS.md'], ['obsidian', 'note.md'], ['claude-memory', 'MEMORY.md'], ['cursor', 'rules.mdc'], ['antigravity', 'rules.md']]) {
+      const sourcePath = path.join(folder, name);
+      fs.writeFileSync(sourcePath, fields + body);
+      for (const vault of [undefined, 'engineering']) {
+        assert.throws(() => importExternal({ store, sourcePath, format, vault, ctx: agent }), { code: 'VAULT_ACCESS_DENIED' }, `${format} ${fields}`);
+      }
+    }
+  }
+  assert.deepEqual(vaultsWith(store), []);
+});
+
 test('an open entry may talk about the private mark, in any place', (t) => {
   const mark = '<!-- slipdex:private ops -->';
   const { folder, store } = openStore(t);
