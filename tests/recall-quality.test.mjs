@@ -106,6 +106,20 @@ test('recall understands short Turkish plurals, passive verbs and everyday words
   }
 });
 
+test('recall finds a Turkish noun in every case, plural or singular, in the question and in the entry', (t) => {
+  const { store } = openStore(t);
+  const forms = [
+    ['Sunucuları yeniden başlat', ['Sunucudan mı?', 'sunucunun adı ne', 'sunucudaki mi', 'Sunucular nerede?']],
+    ['Yedeği dış diske al', ['Yedekler nerede?', 'yedeklerden mi', 'yedeğin var mı', 'backups']],
+    ['The database runs on Postgres', ['veritabanları nerede', 'veritabanından mı']],
+  ];
+  forms.forEach(([text, questions], index) => {
+    const vault = `project:forms-${index}`;
+    store.rememberSlip({ vault, kind: 'fact', domain: 'notes', text }, human);
+    for (const q of questions) assert.equal(store.recallSlips(q, { vault, noTouch: true }).hits[0]?.match, 'full', `${q} -> ${text}`);
+  });
+});
+
 test('recall connects retries and duplicates with idempotent handling', (t) => {
   const { store } = openStore(t);
   const ids = seedRecallFixture(store);

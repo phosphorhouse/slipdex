@@ -38,7 +38,10 @@ const VAGUE_WORDS = new Set([
   'zaman', 'sey', 'seyi', 'seyler', 'sebep', 'yardim', 'dogru', 'iyi', 'baska', 'ayni', 'tamam', 'mumkun', 'yer',
   'calis', 'calisir', 'secmeliyim', 'secmeliyiz', 'secelim', 'oldu', 'olmus', 'anlat', 'soyle',
 ]);
-const TURKISH_CUES = new Set(TURKISH_FILLERS.filter((word) => word.length > 2 && !['ben', 'var', 'sen'].includes(word)));
+// Shorter fillers and these three are also English words or parts of names, apart from the question particle and a few more.
+const TURKISH_CUES = new Set([
+  'mi', 'mu', 'ne', 'bu', 've', ...TURKISH_FILLERS.filter((word) => word.length > 2 && !['ben', 'var', 'sen'].includes(word)),
+]);
 
 /**
  * Words that mean the same thing in a developer's notes. One group per line; a two-word item is a phrase.
@@ -47,7 +50,7 @@ const TURKISH_CUES = new Set(TURKISH_FILLERS.filter((word) => word.length > 2 &&
 const GLOSSARY = [
   ['backup', 'yedek', 'yedekleme', 'snapshot', 'dump'],
   ['restore', 'recovery', 'geri yukleme', 'kurtarma'],
-  ['database', 'db', 'veritabani', 'veri tabani'],
+  ['database', 'db', 'veritabani', 'veritaban', 'veri tabani'],
   ['password', 'passphrase', 'sifre', 'parola'],
   ['secret', 'credential', 'gizli', 'api key'],
   ['login', 'signin', 'sign in', 'giris', 'oturum'],
@@ -175,13 +178,14 @@ const TURKISH_ENDINGS = [
   'imizin', 'umuzun', 'imizi', 'umuzu', 'imiz', 'umuz', 'sinin', 'sunun', 'sinda', 'sunda', 'sindan', 'sundan',
   'sini', 'sunu', 'sina', 'suna', 'inin', 'unun', 'inda', 'unda', 'indan', 'undan', 'imin', 'umun', 'imi', 'umu', 'ini', 'unu', 'ina', 'una',
   'mesi', 'masi', 'meyi', 'mayi', 'mek', 'mak', 'ken',
-  'mizi', 'miz', 'min', 'mun', 'nin', 'nun', 'dan', 'den', 'tan', 'ten', 'lik', 'luk', 'im', 'um', 'in', 'un', 'da', 'de', 'ta', 'te', 'si', 'su', 'yi', 'yu',
+  'daki', 'deki', 'taki', 'teki', 'mizi', 'miz', 'min', 'mun', 'nin', 'nun', 'dan', 'den', 'tan', 'ten', 'lik', 'luk', 'im', 'um', 'in', 'un', 'da', 'de', 'ta', 'te', 'si', 'su', 'yi', 'yu',
   'ya', 'ye', 'na', 'ne', 'ma', 'me', 'li', 'lu', 'la', 'le', 'mi', 'mu', 'an', 'en', 'i', 'u', 'a', 'e',
 ];
 const TURKISH_VERB_ENDING = /yor|[ae]ca[gk]|[ae]ce[gk]|m[ae]l[iu]|bil/;
 // Shorter stems are too often a different word ("bugün" is not "bug"), except for these.
 const SHORT_TURKISH_STEMS = new Set(['dil', 'mor', 'sil', 'kur', 'yol', 'dal', 'ses', 'yaz', 'kdv']);
 const TURKISH_HARDENING = new Map([['g', 'k'], ['b', 'p'], ['d', 't']]);
+const TURKISH_SOFTENING = new Map([...TURKISH_HARDENING].map(([soft, hard]) => [hard, soft]));
 
 /** Base forms of an English word: "charging" gives "charg" and "charge". */
 function englishStems(word) {
@@ -198,6 +202,12 @@ function englishStems(word) {
   return [];
 }
 
+/** The form of a Turkish noun before a vowel: "yedek" is "yedeg" in "yedeği". Null when the last letter stays. */
+function softenedStem(stem) {
+  if (stem.length < 4 || !/(?:[aeiou][kpt]|nk)$/.test(stem)) return null;
+  return stem.slice(0, -1) + TURKISH_SOFTENING.get(stem.at(-1));
+}
+
 /** Successively shorter Turkish stems: "yedeklerimizi" gives "yedek", "kartimin" gives "kart". */
 function turkishStems(word) {
   const stems = [];
@@ -211,6 +221,8 @@ function turkishStems(word) {
     stems.push(current);
     const hard = TURKISH_HARDENING.get(current.at(-1));
     if (hard) stems.push(current.slice(0, -1) + hard);
+    // The vowel may belong to the noun: "sunucunun" is "sunucu" with "nun", not "sunuc" with "unun".
+    if (/^[iu][mn]/.test(ending)) stems.push(current + ending[0]);
     // "patla" loses its last vowel in "patlıyor".
     if (/^[iu]yor/.test(ending)) stems.push(`${current}a`, `${current}e`);
     // The passive adds one more ending to the verb: "saklanıyor" is "sakla", "siliniyor" is "sil".
@@ -253,7 +265,7 @@ function phraseAt(tokens, start) {
 }
 
 /**
- * @typedef {{ word: string, terms: Array<{ term: string, weight: number, exact?: boolean }>, code: boolean }} QueryConcept
+ * @typedef {{ word: string, terms: Array<{ term: string, weight: number, exact?: boolean, softened?: boolean }>, code: boolean }} QueryConcept
  * @param {string[]} tokens folded query words, in order
  * @param {{ exactTerms?: Set<string> }} [options] terms such as `cpp` that must never match as a prefix
  * @returns {QueryConcept[]} empty when the question names no subject
@@ -272,6 +284,8 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
       const known = weights.get(term);
       if (term.length < 2 && term !== word) return;
       if (!known || known.weight < weight) weights.set(term, { term, weight, exact });
+      const softened = !exact && (looksTurkish || GLOSSARY_WORDS.has(term)) && softenedStem(term);
+      if (softened && !weights.has(softened)) weights.set(softened, { term: softened, weight, softened: true });
     };
     if (phrase) {
       const span = tokens.slice(i, i + phrase.words.length);
@@ -289,7 +303,10 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
       const english = englishStems(word);
       for (const stem of english) add(stem, 0.95);
       const stems = turkishStems(word);
-      if (looksTurkish) stems.forEach((stem, index) => add(stem, Math.max(0.6, 0.9 - index * 0.1)));
+      // A stem that the glossary knows is a real word, also when nothing else in the question looks Turkish.
+      stems.forEach((stem, index) => {
+        if (looksTurkish || GLOSSARY_WORDS.has(stem)) add(stem, Math.max(0.6, 0.9 - index * 0.1));
+      });
       for (const form of [word, ...english, ...stems]) {
         for (const other of GLOSSARY_WORDS.get(form) || []) {
           add(other, form === word || english.includes(form) ? 0.8 : 0.75);
@@ -304,9 +321,10 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
 }
 
 /** How well one stored word stands for a query term: 1 for the same word, less for a longer word. */
-function termFit(term, word, exact) {
-  if (word === term) return 1;
+function termFit({ term, exact, softened }, word) {
+  if (word === term) return softened ? 0 : 1;
   if (exact || !word.startsWith(term)) return 0;
+  if (softened && !/[aeiu]/.test(word[term.length])) return 0;
   const extra = word.length - term.length;
   if (term.length >= 5) return extra <= 5 ? 0.92 : 0.8;
   if (term.length === 4) return extra <= 4 ? 0.88 : 0.5;
@@ -317,7 +335,8 @@ function termFit(term, word, exact) {
 export function conceptWeight(concept, words) {
   let best = 0;
   let text = null;
-  for (const { term, weight, exact } of concept.terms) {
+  for (const candidate of concept.terms) {
+    const { term, weight } = candidate;
     if (weight <= best) continue;
     if (term.includes(' ')) {
       text ??= ` ${words.join(' ')} `;
@@ -325,7 +344,7 @@ export function conceptWeight(concept, words) {
       continue;
     }
     for (const word of words) {
-      const fit = termFit(term, word, exact) * weight;
+      const fit = termFit(candidate, word) * weight;
       if (fit > best) best = fit;
       if (best >= weight) break;
     }
