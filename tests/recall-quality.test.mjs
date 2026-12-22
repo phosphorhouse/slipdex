@@ -12,7 +12,7 @@ import { buildMemoryRadar } from '../src/radar.mjs';
 import { conceptWeight, queryConcepts } from '../src/search-text.mjs';
 import { createSlipdexStore } from '../src/store.mjs';
 import { blindCases } from './fixtures/recall-blind-cases.mjs';
-import { everydayCases, subjectlessQuestions } from './fixtures/recall-everyday-cases.mjs';
+import { confidenceCases, everydayCases, subjectlessQuestions } from './fixtures/recall-everyday-cases.mjs';
 import { cases, measureRecall, seedRecallFixture } from './fixtures/recall-cases.mjs';
 import { meaningMisses, reportedCases, unseenMeaningCases } from './fixtures/recall-meaning-cases.mjs';
 
@@ -88,6 +88,19 @@ test('recall marks one shared word as partial and hides it next to a real match'
   const strong = store.recallSlips('argon2id password', { noTouch: true });
   assert.equal(strong.hits[0].match, 'full');
   assert.ok(strong.hits.every((hit) => hit.match === 'full'));
+});
+
+test('one shared word in a longer question is no confident answer', (t) => {
+  const { store } = openStore(t);
+  const ids = seedRecallFixture(store);
+  const unseen = measureRecall(store, ids, confidenceCases);
+  assert.equal(unseen.unclaimed, unseen.unanswerable, JSON.stringify(unseen.misses, null, 1));
+  assert.ok(unseen.top1 >= 5, `${unseen.top1}/6 first\n${JSON.stringify(unseen.misses, null, 1)}`);
+  for (const q of ['what is the wifi password at the office', 'how many vacation days do I have left', 'where do we start']) {
+    assert.ok(store.recallSlips(q, { noTouch: true }).hits.every((hit) => hit.match === 'partial'), q);
+  }
+  const [first] = store.recallSlips('where do we keep api keys', { noTouch: true }).hits;
+  assert.deepEqual([first.id, first.match], [ids.get('env-secrets'), 'full']);
 });
 
 test('recall understands short Turkish plurals, passive verbs and everyday words', (t) => {

@@ -30,3 +30,20 @@ export const subjectlessQuestions = [
   'ne yapmalıyım', 'bunu nasıl yaparız', 'neden', 'hangisi', 'bu nasıl çalışıyor', 'burada ne yapıyoruz', 'ne kullanmalıyız', 'nasıl olacak',
   'şimdi ne yapacağız', 'bunun sebebi ne', 'hangisini seçmeliyim', 'ne zaman',
 ];
+
+/** One shared word in a longer question is not an answer. Written before the rule for that, and not tuned on. */
+export const confidenceCases = [
+  { q: 'what is the guest password for the projector', expect: null },
+  { q: 'how many parking days are included', expect: null },
+  { q: 'where should we begin', expect: null },
+  { q: 'when do we start the marketing campaign', expect: null },
+  { q: 'which airline do we fly with on friday', expect: null },
+  { lang: 'tr', q: 'kiler şifresi kaç haneli', expect: null },
+  { lang: 'tr', q: 'nereden başlıyoruz', expect: null },
+  { q: 'where do we keep our secrets', expect: 'env-secrets' },
+  { q: 'how do we keep credentials out of git', expect: 'env-secrets' },
+  { q: 'how long do we keep backups', expect: 'backup-where' },
+  { q: 'how do I start the browser tests', expect: 'browser-tests' },
+  { lang: 'tr', q: 'API anahtarlarını nerede tutuyoruz', expect: 'env-secrets' },
+  { lang: 'tr', q: 'gizli anahtarı nereye koyuyoruz', expect: 'env-secrets' },
+];

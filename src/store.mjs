@@ -66,6 +66,8 @@ const TECH_ALIASES = new Set(TECH_SYMBOLS.values());
 // A hit that shares one word with a longer question is returned as a "partial" match, or not at all.
 const FULL_MATCH_COVERAGE = 0.25;
 const PARTIAL_MATCH_COVERAGE = 0.12;
+// "Keep" in "where do we keep the keys" says little about the wanted entry.
+const VAGUE_WORD_SHARE = 0.4;
 const MAX_PARTIAL_MATCHES = 3;
 
 const NINETY_DAYS_MS = 90 * 86_400_000;
@@ -1034,7 +1036,8 @@ function weighQueryConcepts(db, concepts) {
         found = Number(count.get(conceptMatchExpression([current])).n);
       }
     }
-    return { ...current, share: Math.log(1 + (total + 1) / (found + 1)) };
+    const share = Math.log(1 + (total + 1) / (found + 1));
+    return { ...current, share: concept.vague ? share * VAGUE_WORD_SHARE : share };
   });
 }
 
@@ -5517,6 +5520,7 @@ export function createSlipdexStore(opts = {}) {
         (db, effVaultMeta) => {
           const concepts = parsedConcepts.length > 0 ? weighQueryConcepts(db, parsedConcepts) : [];
           const totalShare = concepts.reduce((sum, concept) => sum + concept.share, 0);
+          const subjects = concepts.filter((concept) => !concept.vague).length;
           const ftsExpr = conceptMatchExpression(concepts);
           const candidates = [];
           const extraClauses = [];
@@ -5636,13 +5640,14 @@ export function createSlipdexStore(opts = {}) {
             for (const concept of concepts) {
               const weight = conceptWeight(concept, rowWords);
               if (weight === 0) continue;
-              matched += 1;
+              if (!concept.vague) matched += 1;
               matchedCode ||= concept.code;
               tokenCoverage += concept.share * weight;
             }
             tokenCoverage /= totalShare;
-            partial = matched === 1 && !matchedCode && tokenCoverage < FULL_MATCH_COVERAGE;
-            if (matched === 0 || (partial && tokenCoverage < PARTIAL_MATCH_COVERAGE)) continue;
+            // One word out of three or more is not an answer, however rare it is.
+            partial = !matchedCode && (matched === 0 || (matched === 1 && (subjects > 2 || tokenCoverage < FULL_MATCH_COVERAGE)));
+            if (tokenCoverage === 0 || (partial && tokenCoverage < PARTIAL_MATCH_COVERAGE)) continue;
           }
 
           const bm25Rel = bm25 < 0 ? Math.min(20, -bm25) : 0;

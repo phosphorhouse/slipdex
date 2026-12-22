@@ -31,11 +31,12 @@ const TURKISH_FILLERS = [
 export const QUERY_FILLERS = new Set([...ENGLISH_FILLERS, ...TURKISH_FILLERS]);
 // Turkish verbs that only carry the grammar of a question ("yaparız", "kullanılacak", "veriyor"), in any person or tense.
 const TURKISH_LIGHT_VERB = /^(?:yap|ed|et|ol|kullan|ver)(?:[iu]l[iu]r$|[ae]r$|[aeu]r[iu]z$|[iu]r$|[iu]r[iu][mz]$|(?:[iu]l)?(?:m?[iu]yor|acag|eceg|acak|ecek|mali|meli|sak|sek|abil|ebil))/;
-// Real words that name no subject. They count next to other words, but a question made only of them has no answer.
+// Real words that name no subject. They count a little next to other words, but a question made only of them has no answer.
 const VAGUE_WORDS = new Set([
   'work', 'one', 'thing', 'something', 'everything', 'way', 'happen', 'next', 'help', 'tell', 'know', 'think', 'mean', 'look', 'see', 'say',
   'going', 'try', 'time', 'now', 'first', 'last', 'best', 'better', 'good', 'right', 'ok', 'okay', 'sure', 'other', 'else', 'same', 'possible',
-  'zaman', 'sey', 'seyi', 'seyler', 'sebep', 'yardim', 'dogru', 'iyi', 'baska', 'ayni', 'tamam', 'mumkun', 'yer',
+  'start', 'begin', 'keep', 'put',
+  'zaman', 'sey', 'seyi', 'seyler', 'sebep', 'yardim', 'dogru', 'iyi', 'baska', 'ayni', 'tamam', 'mumkun', 'yer', 'basla', 'tut',
   'calis', 'calisir', 'secmeliyim', 'secmeliyiz', 'secelim', 'oldu', 'olmus', 'anlat', 'soyle',
 ]);
 // Shorter fillers and these three are also English words or parts of names, apart from the question particle and a few more.
@@ -56,7 +57,7 @@ const GLOSSARY = [
   ['restore', 'recovery', 'geri yukleme', 'kurtarma'],
   ['database', 'db', 'veritabani', 'veritaban', 'veri tabani'],
   ['password', 'passphrase', 'sifre', 'parola'],
-  ['secret', 'credential', 'gizli?', 'gizli anahtar', 'api key'],
+  ['secret', 'credential', 'gizli?', 'gizli anahtar', 'api key', 'api anahtar'],
   ['login', 'signin', 'sign in', 'giris', 'oturum?', 'oturum ac'],
   ['session', 'oturum'],
   ['auth', 'authentication', 'kimlik dogrulama', 'oturum?'],
@@ -193,7 +194,7 @@ const TURKISH_ENDINGS = [
 ];
 const TURKISH_VERB_ENDING = /yor|[ae]ca[gk]|[ae]ce[gk]|m[ae]l[iu]|bil/;
 // Shorter stems are too often a different word ("bugün" is not "bug"), except for these.
-const SHORT_TURKISH_STEMS = new Set(['dil', 'mor', 'sil', 'kur', 'yol', 'dal', 'ses', 'yaz', 'kdv']);
+const SHORT_TURKISH_STEMS = new Set(['dil', 'mor', 'sil', 'kur', 'yol', 'dal', 'ses', 'yaz', 'kdv', 'tut']);
 const TURKISH_HARDENING = new Map([['g', 'k'], ['b', 'p'], ['d', 't']]);
 const TURKISH_SOFTENING = new Map([...TURKISH_HARDENING].map(([soft, hard]) => [hard, soft]));
 
@@ -270,6 +271,7 @@ function phraseAt(tokens, start) {
     start + words.length <= tokens.length && words.every((word, offset) => {
       const token = tokens[start + offset];
       if (token === word) return true;
+      if (englishStems(token).includes(word)) return true;
       if (word.length < 4 || token.length < 4) return false;
       if (token.startsWith(word) && token.length - word.length <= 6) return true;
       const forms = wordForms(word);
@@ -278,7 +280,7 @@ function phraseAt(tokens, start) {
 }
 
 /**
- * @typedef {{ word: string, terms: Array<{ term: string, weight: number, exact?: boolean, typed?: boolean, softened?: boolean }>, code: boolean }} QueryConcept
+ * @typedef {{ word: string, terms: Array<{ term: string, weight: number, exact?: boolean, typed?: boolean, softened?: boolean }>, code: boolean, vague?: boolean }} QueryConcept
  * @param {string[]} tokens folded query words, in order
  * @param {{ exactTerms?: Set<string> }} [options] terms such as `cpp` that must never match as a prefix
  * @returns {QueryConcept[]} empty when the question names no subject
@@ -305,7 +307,7 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
       add(phrase.words.join(' '), 0.95);
       for (const { term, hint } of phrase.group) add(term, hint ? HINT_WEIGHT : 0.8);
       // The literal words still count, but one of them alone is weak evidence for the phrase.
-      for (const part of span) if (!isFiller(part)) add(part, 0.6);
+      for (const part of span) if (!isFiller(part)) add(part, 0.5);
       concepts.push({ word: span.join(' '), terms: [...weights.values()], code: false });
       i += phrase.words.length - 1;
       continue;
@@ -327,10 +329,11 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
         }
       }
     }
-    concepts.push({ word, terms: [...weights.values()], code });
+    const vague = tokens.length > 1 && [...wordForms(word)].some((form) => VAGUE_WORDS.has(form));
+    concepts.push({ word, terms: [...weights.values()], code, vague });
   }
   // "How does it work" asks about nothing in particular. A single word is a keyword and not a question.
-  if (tokens.length > 1 && concepts.every(({ word }) => [...wordForms(word)].some((form) => VAGUE_WORDS.has(form)))) return [];
+  if (concepts.every(({ vague }) => vague)) return [];
   return concepts;
 }
 
