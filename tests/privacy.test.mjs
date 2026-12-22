@@ -130,12 +130,26 @@ test('a list of packs names the file of the right project', (t) => {
   }
 });
 
+test('a search inside a project folder covers that project and no other', (t) => {
+  const { folder, dataDir, store } = openStore(t);
+  for (const project of ['shop', 'blog']) store.rememberSlip({ vault: 'project:' + project, text: `Mercury payload of the ${project}` }, human);
+  fs.writeFileSync(path.join(folder, 'package.json'), '{"name":"shop"}');
+  for (const command of [['recall', 'Mercury payload', '--no-touch'], ['context-pack', 'Mercury payload']]) {
+    const { stdout } = spawnSync(process.execPath, [BIN, ...command, '--json', '--data-dir', dataDir], {
+      cwd: folder, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: dataDir, USERPROFILE: dataDir },
+    });
+    assert.match(stdout, /payload of the shop/, command[0]);
+    assert.doesNotMatch(stdout, /payload of the blog/, command[0]);
+  }
+  assert.deepEqual(store.recallSlips('Mercury payload', { vault: 'project:blog', ctx: inShop, noTouch: true }).hits.map(({ text }) => text), ['Mercury payload of the blog']);
+});
+
 test('an agent does not merge or list entries of other projects', (t) => {
   const { folder, dataDir, store } = openStore(t);
   for (const suffix of ['web', 'ios']) store.rememberSlip({ vault: 'project:blog', text: 'Customer ledger invoices move to the refund queue on ' + suffix }, human);
   fs.writeFileSync(path.join(folder, 'package.json'), '{"name":"shop"}');
   const run = (...args) => spawnSync(process.execPath, [BIN, ...args, '--json', '--data-dir', dataDir], {
-    cwd: folder, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: folder, USERPROFILE: folder },
+    cwd: folder, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: dataDir, USERPROFILE: dataDir },
   }).stdout;
   assert.equal(JSON.parse(run('compact')).archivedCount, 0);
   assert.equal(store.listSlips({ vault: 'project:blog', ctx: human }).items.length, 2);

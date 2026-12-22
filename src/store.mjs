@@ -5716,10 +5716,16 @@ export function createSlipdexStore(opts = {}) {
     return vaultLists.map((list) => ({ ...list, entries: list.entries.slice(0, MAX_PARTIAL_MATCHES) }));
   }
 
+  /** A search without a vault or project also covers the project that the caller works in. */
+  function searchedProject({ project, vault, ctx }) {
+    return project ?? (vault ? undefined : ctx.projects?.[0]);
+  }
+
   function recallSlips(
     query,
-    { vault, project, kind, domain, tags, limit = 8, includeSuperseded = false, includeExpired, verified, everyVault = false, noTouch = false, ctx = {} } = {}
+    { vault, project: namedProject, kind, domain, tags, limit = 8, includeSuperseded = false, includeExpired, verified, everyVault = false, noTouch = false, ctx = {} } = {}
   ) {
+    const project = searchedProject({ project: namedProject, vault, ctx });
     const otr = isOffTheRecordActive(ctx);
     const actor = ctx.actor || 'agent';
     const safeLimit = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 8)));
@@ -5794,7 +5800,7 @@ export function createSlipdexStore(opts = {}) {
   function buildContextPack(
     query,
     {
-      project,
+      project: namedProject,
       vault,
       domain,
       files = [],
@@ -5805,6 +5811,7 @@ export function createSlipdexStore(opts = {}) {
       ctx = {},
     } = {}
   ) {
+    const project = searchedProject({ project: namedProject, vault, ctx });
     const otr = isOffTheRecordActive(ctx);
     const actor = ctx.actor || 'agent';
     const totalBudget = Math.max(80, Math.min(32000, Math.trunc(Number(budget) || 1200)));
