@@ -527,6 +527,23 @@ test('"Both are right" names the versions that the owner saw and creates no link
   assert.equal(demo.run('graphData().edges.length'), 0);
 });
 
+test('Keeping an expired card confirms the text on the page, and all of it', async () => {
+  const item = { vault: 'project:shop', id: 3, title: 'Summer hours', text: 'Open until ten. '.repeat(20) + 'Closed on Monday.', fix: 'Print the sign', headRev: 4, expiredTtl: true };
+  let answer = { status: 409, body: { detail: 'Card 3 changed' } };
+  let reloaded = false;
+  const client = recordingClient((target, body) => {
+    if (target.endsWith('/hygiene')) reloaded = true;
+    return body ? answer : null;
+  }, { hygiene: { audit: { findings: [] }, stale: { dormantEntries: [item] } }, graph: { nodes: [{ ...item, text: undefined, textPreview: item.text.slice(0, 180) }], edges: [] } });
+  client.run('active = "review"; renderReview()');
+  const [row] = client.byId('review').all('.review-row');
+  assert.match(row.textContent, /Closed on Monday\..*What to do: Print the sign/);
+  await row.press('Keep for good');
+  assert.deepEqual(client.sent.map(({ target, body }) => [target, body.ifRev, body.humanVerified]), [['/api/v1/slips/project%3Ashop/3', 4, true]]);
+  assert.equal(client.byId('toast').textContent, 'Card 3 changed');
+  assert.equal(reloaded, true, 'the card is shown again as it is now');
+});
+
 test('An import leaves the vault to the file unless the owner picks one', async () => {
   const source = { id: 'folder', format: 'native-jsonl', label: 'Backup', path: '~/backup.jsonl', recommendedVault: 'engineering' };
   const preview = [{ vault: 'project:shop' }, { vault: 'project:shop' }, { vault: 'engineering' }];

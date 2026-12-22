@@ -407,8 +407,6 @@ function titleRepeatsText(title, value) {
   const rest = clean(value).slice(start.length);
   return clean(value).startsWith(start) && (/^($|[.!?;:,])/.test(rest) || start.length > 70);
 }
-/** The beginning of a card's text, as far as the overview data has it. */
-const textByRef = (ref) => cardByRef(ref)?.text || cardByRef(ref)?.textPreview || '';
 
 const toolNames = { antigravity: 'Antigravity', codex: 'Codex', 'claude-code': 'Claude Code', opencode: 'OpenCode', cursor: 'Cursor' };
 const toolName = (harness) => toolNames[harness] || (['web-ui', 'studio', 'cli', 'custom', 'unknown', ''].includes(harness ?? '') ? '' : harness);

@@ -170,6 +170,11 @@ test('the Studio server settles a pair and keeps one of two cards only as the ow
   const { audit } = JSON.parse((await send('/api/v1/hygiene', { headers: { Cookie: cookie } })).text);
   const alike = audit.findings.find(({ ruleId, source }) => ruleId === 'BRAIN-005' && source === 'engineering#' + ids[0]).pair;
   assert.deepEqual([alike.a.text, alike.b.text, alike.a.fix, alike.b.headRev], [shared + 'Print them on A4.', shared + 'Print them on A5.', 'Print them on A4.', 1]);
+  const old = add(store, 'The summer sale ends on Sunday', { ttl: '1d', fix: 'Take the banner down' });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3 * 86_400_000 });
+  const [expired] = store.runAuditStale({ ctx: human }).dormantEntries.filter(({ id }) => id === old.id);
+  t.mock.timers.reset();
+  assert.deepEqual([expired.text, expired.fix, expired.headRev], ['The summer sale ends on Sunday', 'Take the banner down', 1]);
   assert.ok(store.runAudit({ ctx: agent }).findings.every((finding) => !finding.pair), 'agents get the short list');
 
   const fix = { action: 'supersede-duplicate', vault: 'engineering', slipId: left.id, duplicateId: right.id, slipRev: 1 };

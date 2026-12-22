@@ -104,8 +104,8 @@ function meaningOf({ kind, title, text, fix, rationale, alternatives }) {
   return crypto.createHash('sha256').update(JSON.stringify([kind, title, text, fix, rationale, alternatives]), 'utf8').digest('hex');
 }
 
-/** One side of a pair that a person compares: everything that gives the entry its meaning, and its version. */
-function pairSide({ id, headRev, title, text, fix, rationale, alternatives }) {
+/** What a person has to see before deciding about an entry: everything that gives it its meaning, and its version. */
+function shownEntry({ id, headRev, title, text, fix, rationale, alternatives }) {
   return { id, headRev, title, text, fix, rationale, alternatives };
 }
 
@@ -6605,7 +6605,7 @@ export function createSlipdexStore(opts = {}) {
                   `Near-duplicate or directive conflict with ${v.name}#${group[j].id} (similarity=${sim.toFixed(2)})`,
                   group[i].title,
                   `Supersede or merge ${v.name}#${group[i].id} and ${v.name}#${group[j].id}.`,
-                  { a: pairSide(group[i]), b: pairSide(group[j]) }
+                  { a: shownEntry(group[i]), b: shownEntry(group[j]) }
                 );
               }
             }
@@ -7271,6 +7271,8 @@ export function createSlipdexStore(opts = {}) {
               vault: v.name,
               id: slip.id,
               title: slip.title,
+              // An owner who keeps an expired entry vouches for it, so the report has all of it.
+              ...(isExpiredTtl && shownEntry(slip)),
               domain: slip.domain,
               reason: isExpiredTtl ? 'ttl-expired' : 'dormant',
               daysDormant: Math.max(0, Math.floor((now - lastTouch) / 86_400_000)),
@@ -7297,8 +7299,8 @@ export function createSlipdexStore(opts = {}) {
           contradictionCandidates.push({
             vault: v.name,
             reason: e.label || 'explicit-contradicts-edge',
-            a: pairSide(a),
-            b: pairSide(b),
+            a: shownEntry(a),
+            b: shownEntry(b),
           });
         }
 
@@ -7313,8 +7315,8 @@ export function createSlipdexStore(opts = {}) {
               contradictionCandidates.push({
                 vault: v.name,
                 reason: 'directive-polarity-conflict',
-                a: pairSide(slips[i]),
-                b: pairSide(slips[j]),
+                a: shownEntry(slips[i]),
+                b: shownEntry(slips[j]),
               });
             }
           }
