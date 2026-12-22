@@ -4109,9 +4109,9 @@ export function createSlipdexStore(opts = {}) {
     const safeLimit = Math.max(1, Math.min(100, Math.trunc(Number(limit) || 50)));
     if (q && state === 'active' && !onlyExpired) {
       const { hits } = recallSlips(q, {
-        vault, kind, domain, tags: tag ? [tag] : undefined, limit: safeLimit, includeExpired, everyVault: true, noTouch: true, ctx,
+        vault, kind, domain, tags: tag ? [tag] : undefined, limit: safeLimit, includeExpired, verified, everyVault: true, noTouch: true, ctx,
       });
-      return { items: hits.filter((hit) => typeof verified !== 'boolean' || hit.humanVerified === verified), nextCursor: null };
+      return { items: hits, nextCursor: null };
     }
 
     let last = null;
@@ -5474,6 +5474,7 @@ export function createSlipdexStore(opts = {}) {
       files = [],
       includeSuperseded = false,
       includeExpired = includeSuperseded,
+      verified,
       readOnly = false,
       explicitVault = true,
       ctx = {},
@@ -5512,6 +5513,10 @@ export function createSlipdexStore(opts = {}) {
           if (filterDomain) {
             extraClauses.push("json_extract(r.body_json, '$.domain') = ?");
             extraParams.push(filterDomain);
+          }
+          if (typeof verified === 'boolean') {
+            extraClauses.push('r.human_verified = ?');
+            extraParams.push(verified ? 1 : 0);
           }
           for (const reqTag of filterTags) {
             extraClauses.push("EXISTS (SELECT 1 FROM json_each(r.body_json, '$.tags') WHERE value = ?)");
@@ -5692,7 +5697,7 @@ export function createSlipdexStore(opts = {}) {
 
   function recallSlips(
     query,
-    { vault, project, kind, domain, tags, limit = 8, includeSuperseded = false, includeExpired, everyVault = false, noTouch = false, ctx = {} } = {}
+    { vault, project, kind, domain, tags, limit = 8, includeSuperseded = false, includeExpired, verified, everyVault = false, noTouch = false, ctx = {} } = {}
   ) {
     const otr = isOffTheRecordActive(ctx);
     const actor = ctx.actor || 'agent';
@@ -5721,6 +5726,7 @@ export function createSlipdexStore(opts = {}) {
         tags,
         includeSuperseded,
         includeExpired,
+        verified,
         readOnly,
         explicitVault: explicitV,
         ctx: { actor, sessionId: ctx.sessionId },

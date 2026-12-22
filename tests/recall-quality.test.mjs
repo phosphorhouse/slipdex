@@ -86,6 +86,23 @@ test('recall marks one shared word as partial and hides it next to a real match'
   assert.ok(strong.hits.every((hit) => hit.match === 'full'));
 });
 
+test('a search for verified cards looks past the first page of unverified ones', (t) => {
+  const { store } = openStore(t);
+  let last;
+  for (let i = 1; i <= 51; i += 1) {
+    // Pinned entries rank higher, so the only verified one comes last.
+    last = store.rememberSlip({ kind: 'fact', domain: `area-${i}`, pinned: i <= 50, text: `Interpolation detail number ${i} for area ${i * 7}.` }, human).slip;
+  }
+  store.editSlip(last.vault, last.id, { ifRev: 1, humanVerified: true }, human);
+  assert.equal(store.browseSlips({ q: 'interpolation', limit: 100, ctx: human }).items.at(-1).id, last.id);
+  const verified = store.browseSlips({ q: 'interpolation', verified: true, ctx: human });
+  assert.deepEqual(verified.items.map((item) => item.id), [last.id]);
+  assert.equal(verified.nextCursor, null);
+  const unverified = store.browseSlips({ q: 'interpolation', verified: false, ctx: human }).items;
+  assert.equal(unverified.length, 50);
+  assert.ok(unverified.every((item) => !item.humanVerified));
+});
+
 test('an expired trial leaves recall, context packs, compiled packs and the start-up summary', (t) => {
   const { store } = openStore(t);
   store.rememberSlip({ kind: 'preference', domain: 'tooling', pinned: true, tentative: true, text: 'Trial: format code with tabs instead of spaces.', expiresAt: Date.now() - DAY }, human);
