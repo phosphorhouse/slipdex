@@ -522,6 +522,7 @@
     ['transfer.imported', '{count:card/cards} added, {same} already here.', '{count} kart eklendi, {same} tanesi zaten buradaydı.'],
     ['transfer.wouldExport', '{count:card/cards} would be written to {path}.', '{count} kart şuraya yazılacak: {path}.'],
     ['transfer.exported', '{count:card/cards} written to {path}.', '{count} kart şuraya yazıldı: {path}.'],
+    ['transfer.privateVault', '{vault} is private, and agents and other programs read these files. Choose the format Slipdex JSONL for a backup.', '{vault} özel bir kasa; bu dosyaları ise ajanlar ve başka programlar okur. Yedek için Slipdex JSONL biçimini seçin.'],
     ['transfer.details', 'Full report', 'Tam rapor'],
     ['transfer.demoOnly', 'The demo only shows a preview. It cannot read or write files.', 'Örnek yalnızca önizleme gösterir. Dosya okuyamaz veya yazamaz.'],
     ['format.obsidian', 'Obsidian', 'Obsidian'],

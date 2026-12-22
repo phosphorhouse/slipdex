@@ -104,7 +104,8 @@ function proposalDiff(proposal, base, head) {
   const facts = Object.entries(cardFacts).map(([key, [label, say, missing]]) => {
     let [old, next] = [before && say(before[key]), say(after[key])];
     // Two values can read the same, such as two times in one minute. Then the page shows exactly what is stored.
-    const [oldValue, newValue] = [before, after].map((item) => JSON.stringify(key === 'expiresAt' && item?.[key] ? new Date(item[key]) : item?.[key] || missing));
+    const stored = (item) => typeof missing === 'number' ? item?.[key] ?? missing : item?.[key] || missing;
+    const [oldValue, newValue] = [before, after].map((item) => JSON.stringify(key === 'expiresAt' && item?.[key] ? new Date(item[key]) : stored(item)));
     if (!isNew && old === next && oldValue !== newValue) [old, next] = [oldValue, newValue];
     const shown = isNew ? ['kind', 'domain'].includes(key) || next !== say(undefined) : old !== next && !(key === 'state' && (archives || retires));
     return shown && [t(label), old, next];
