@@ -305,16 +305,18 @@ test('Every change of a suggested correction is visible', (t) => {
 test('Two values that read the same are shown exactly', () => {
   const client = openClient();
   const slip = { id: 1, vault: 'engineering', headRev: 1, title: 'One', text: 'One', kind: 'fact', domain: 'general', files: ['a, b'], tags: [], expiresAt: 1893456000000, confidence: 0.9 };
-  const facts = (change) => {
+  const facts = (change, card = {}) => {
     const { files, tags, expiresAt, confidence } = { ...slip, ...change };
     const proposal = { vault: 'engineering', memoryId: 1, baseRev: 1, candidate: { action: 'edit', title: 'One', state: 'active', body: { text: 'One', kind: 'fact', domain: 'general', files, tags, expiresAt, confidence } } };
-    const view = client.run('proposalDiff(values.proposal, null, values.slip)', { proposal, slip });
+    const view = client.run('proposalDiff(values.proposal, null, values.slip)', { proposal, slip: { ...slip, ...card } });
     return [...view.texts('del'), ...view.texts('ins')];
   };
   assert.deepEqual(facts({}), []);
   assert.deepEqual(facts({ files: ['a', 'b'] }), ['["a, b"]', '["a","b"]']);
   assert.deepEqual(facts({ expiresAt: 1893456059000 }), ['"2030-01-01T00:00:00.000Z"', '"2030-01-01T00:00:59.000Z"']);
   assert.deepEqual(facts({ confidence: 0.900001 }), ['0.9', '0.900001']);
+  assert.deepEqual(facts({ confidence: 0.00001 }, { confidence: 0 }), ['0', '0.00001']);
+  assert.deepEqual(facts({ confidence: 0 }, { confidence: 0.00001 }), ['0.00001', '0']);
 });
 
 test('A suggestion to go back to an earlier version compares the card with that version', (t) => {
