@@ -1336,21 +1336,21 @@ function nativeRecords(slips, details, edges, profile) {
 }
 
 /**
- * The mark in a Claude Memory note that proves that Slipdex wrote it: a digest of its name and its content.
+ * The mark in a Claude Memory note that proves that Slipdex wrote it: a checksum of its name and its content.
  * It no longer fits as soon as somebody edits, renames or copies the note. Changed line ends do not count.
  */
-function noteDigest(name, content) {
+function noteChecksum(name, content) {
   return createHash('sha256').update(`${name}\n${content.replaceAll('\r\n', '\n')}`).digest('hex');
 }
 
 function markNote(name, content) {
-  return content.replace('\n---\n', `\nslipdexDigest: "${noteDigest(name, content)}"\n---\n`);
+  return content.replace('\n---\n', `\nslipdexDigest: "${noteChecksum(name, content)}"\n---\n`);
 }
 
 function isUntouchedNote(name, raw) {
   const content = raw.replaceAll('\r\n', '\n');
   const mark = /\nslipdexDigest: "([0-9a-f]{64})"(?=\n---\n)/.exec(content);
-  return mark !== null && noteDigest(name, content.replace(mark[0], '')) === mark[1];
+  return mark !== null && noteChecksum(name, content.replace(mark[0], '')) === mark[1];
 }
 
 function claudeNotes(slips, vault, profile, indexName) {

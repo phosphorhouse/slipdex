@@ -41,11 +41,15 @@ function openStores(t, dataDir) {
   return { store, profileStore, sealedStore, leaseManager, close };
 }
 
-function loadTexts() {
+/** Runs a script of the page and returns its source and the window that it filled. */
+function runPageScript(file) {
   const window = {};
-  vm.runInNewContext(fs.readFileSync(path.join(PUBLIC_DIR, 'i18n.js'), 'utf8'), { window });
-  return window.__SLIPDEX_I18N__;
+  const source = fs.readFileSync(file, 'utf8');
+  vm.runInNewContext(source, { window });
+  return { source, window };
 }
+
+const loadTexts = () => runPageScript(path.join(PUBLIC_DIR, 'i18n.js')).window.__SLIPDEX_I18N__;
 
 const assets = await readStudioAssets();
 const indexHtml = String(assets.get('index.html'));
@@ -93,7 +97,7 @@ class Element {
 }
 
 /** Runs the client scripts without starting the page. `run` evaluates code in their shared scope. */
-function openClient({ mode = 'static', state = {}, fetch } = {}) {
+function openClient({ mode = 'static', state = {}, answer } = {}) {
   const elements = new Map();
   const byId = (id) => {
     if (!elements.has(id)) elements.set(id, new Element('div'));
@@ -118,7 +122,7 @@ function openClient({ mode = 'static', state = {}, fetch } = {}) {
     },
     window: { innerWidth: 1280, addEventListener() {}, scrollTo() {} },
     fetch: async (target, options = {}) => {
-      const { status = 200, body = {} } = await fetch(target, options.body ? JSON.parse(options.body) : undefined, options.method || 'GET') ?? {};
+      const { status = 200, body = {} } = await answer(target, options.body ? JSON.parse(options.body) : undefined, options.method || 'GET') ?? {};
       return { ok: status < 400, status, json: async () => body };
     },
   });
@@ -185,9 +189,7 @@ test('The static export has every script and nothing that names this computer', 
   const folder = temporaryFolder(t);
   const { filesWritten } = await exportStaticStudio({ outDir: folder });
   for (const file of studioScripts(indexHtml)) assert.ok(filesWritten.includes(path.join(folder, file)), file);
-  const window = {};
-  const data = fs.readFileSync(path.join(folder, 'demo-data.js'), 'utf8');
-  vm.runInNewContext(data, { window });
+  const { source: data, window } = runPageScript(path.join(folder, 'demo-data.js'));
   const { startSummaries } = window.__SLIPDEX_STATIC_DATA__;
   assert.deepEqual(Object.keys(startSummaries).sort(), ['', 'atlas-api']);
   assert.match(startSummaries['atlas-api'].markdown, /~\/\.slipdex\/packs/);
@@ -358,7 +360,7 @@ test('Every kind of link that the server knows has a text in both directions', (
 /** Opens the form that replaces a card, fills it in, and returns what was sent. */
 async function replaceCard(slip, fill = () => {}) {
   const sent = [];
-  const client = openClient({ mode: 'live', fetch(target, body, method) {
+  const client = openClient({ mode: 'live', answer(target, body, method) {
     sent.push({ target, body, method });
     return { body: target.endsWith('/supersede') ? { newSlip: { ...slip, id: 9, headRev: 1 } } : { slip, nodes: [], edges: [], proposals: [], vaults: [], items: [] } };
   } });
@@ -410,7 +412,7 @@ test('Replacing a card in the static demo keeps the same fields', () => {
 /** A live client whose answers arrive when the test says so: `answer(part of the address, body or error)`. */
 function slowClient(state) {
   const waiting = [];
-  const client = openClient({ mode: 'live', state, fetch: (target, body) => new Promise((resolve) => waiting.push({ target, body, resolve })) });
+  const client = openClient({ mode: 'live', state, answer: (target, body) => new Promise((resolve) => waiting.push({ target, body, resolve })) });
   const settled = () => new Promise((resolve) => setImmediate(resolve));
   return { ...client, waiting, async answer(fits, body, status = 200) {
     const index = waiting.findIndex((request) => fits(request.target, request.body));
@@ -496,7 +498,7 @@ test('An error of a search or session that the owner has left behind stays silen
 /** A live client that records what it sends. `reply(address, body)` may answer; the overview lists are empty by default. */
 function recordingClient(reply, state) {
   const sent = [];
-  const client = openClient({ mode: 'live', state, fetch(target, body, method) {
+  const client = openClient({ mode: 'live', state, answer(target, body, method) {
     if (method !== 'GET') sent.push({ target, body });
     return reply(target, body) || { body: { nodes: [], edges: [], proposals: [], vaults: [], items: [] } };
   } });

@@ -114,7 +114,7 @@ test('a list of packs names the file of the right project', (t) => {
 test('a search inside a project folder covers that project and no other', (t) => {
   const { folder, dataDir, store } = openStore(t);
   for (const project of ['shop', 'blog']) store.rememberSlip({ vault: 'project:' + project, text: `Mercury payload of the ${project}` }, human);
-  fs.writeFileSync(path.join(folder, 'package.json'), '{"name":"shop"}');
+  writeRows(folder, [{ name: 'shop' }], 'package.json');
   for (const command of [['recall', 'Mercury payload', '--no-touch'], ['context-pack', 'Mercury payload']]) {
     const { stdout } = spawnSync(process.execPath, [BIN, ...command, '--json', '--data-dir', dataDir], {
       cwd: folder, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: dataDir, USERPROFILE: dataDir },
