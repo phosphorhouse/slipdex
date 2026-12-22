@@ -1518,14 +1518,11 @@ export function createSlipdexStore(opts = {}) {
    */
   function withAtomicWrites(fn) {
     if (heldWrites) return fn();
-    const held = { catalog: null, newVaults: [], vaults: new Map(), profileCandidates: [] };
+    const held = { newVaults: [], vaults: new Map(), profileCandidates: [] };
     heldWrites = held;
     try {
       const result = fn();
       for (const candidate of held.profileCandidates) profileStore.queueCandidate(candidate);
-      // A vault without entries does no harm, but entries without a vault would be lost.
-      held.catalog?.commit();
-      held.catalog = null;
       for (const [db, transaction] of held.vaults) {
         transaction.commit();
         held.vaults.delete(db);
@@ -1533,21 +1530,32 @@ export function createSlipdexStore(opts = {}) {
       return result;
     } catch (error) {
       for (const transaction of held.vaults.values()) transaction.rollback();
-      if (held.catalog) {
-        held.catalog.rollback();
-        for (const vaultId of held.newVaults) removeUnusedVault(vaultId);
-      }
+      for (const vaultId of held.newVaults) removeUnusedVault(vaultId);
       throw error;
     } finally {
       heldWrites = null;
     }
   }
 
-  /** Removes the files of a vault that was created in a transaction that failed. Nobody else could see it. */
+  /**
+   * Removes a vault that was created for writes that failed. Creating it does not wait for those writes, because
+   * that would block the catalog for every other process. So another process may use the vault by now: then it stays.
+   */
   function removeUnusedVault(vaultId) {
-    vaultRwHandles.get(vaultId)?.close();
-    vaultRwHandles.delete(vaultId);
-    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(vaultDbPath(vaultId) + suffix, { force: true });
+    withCatalog({ readOnly: false }, (catalog) => withImmediateTx(catalog, () => {
+      const used = vaultRwHandles.get(vaultId)?.prepare('SELECT 1 FROM memories LIMIT 1').get();
+      if (used) return;
+      vaultRwHandles.get(vaultId)?.close();
+      vaultRwHandles.delete(vaultId);
+      try {
+        for (const suffix of ['', '-wal', '-shm']) fs.rmSync(vaultDbPath(vaultId) + suffix, { force: true });
+      } catch (error) {
+        // Windows does not delete a file that another process has open.
+        if (['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) return;
+        throw error;
+      }
+      catalog.prepare('DELETE FROM vaults WHERE vault_id = ?').run(vaultId);
+    }));
   }
 
   /** Suggests a personal detail. Inside `withAtomicWrites` it waits until everything else has worked. */
@@ -1888,7 +1896,6 @@ export function createSlipdexStore(opts = {}) {
       const existing = findVault();
       if (existing) return existing;
 
-      if (heldWrites) heldWrites.catalog ??= holdImmediateTx(db);
       return withImmediateTx(db, () => {
         // Another process may have created the vault while this one waited for its turn.
         const createdMeanwhile = findVault();

@@ -142,6 +142,30 @@ test('an import saves everything or nothing, in every vault and in the profile',
   assert.equal(store.rememberSlip({ text: 'Writing still works afterwards' }, human).action, 'inserted');
 });
 
+test('other processes can write while an import that needs a new vault is running', (t) => {
+  const { folder, dataDir, store } = openStore(t);
+  store.rememberSlip({ text: 'The entry that was there before' }, human);
+  const other = store.withAtomicWrites(() => {
+    store.rememberSlip({ vault: 'project:shop', text: 'The first row of a long import' }, importer);
+    return spawnSync(process.execPath, [BIN, 'remember', 'A note from another process', '--project', 'blog', '--json', '--data-dir', dataDir], {
+      cwd: folder, encoding: 'utf8', windowsHide: true, timeout: 20_000, env: { ...process.env, HOME: folder, USERPROFILE: folder },
+    });
+  });
+  assert.equal(other.status, 0, other.stderr);
+  assert.deepEqual([active(store, 'project:shop').length, active(store, 'project:blog').length], [1, 1]);
+
+  // Another process that already uses the new vault keeps it, also when the import fails.
+  assert.throws(() => store.withAtomicWrites(() => {
+    store.ensureVault('project:news');
+    const run = spawnSync(process.execPath, [BIN, 'remember', 'A note from another process', '--vault', 'project:news', '--json', '--data-dir', dataDir], {
+      cwd: folder, encoding: 'utf8', windowsHide: true, timeout: 20_000, env: { ...process.env, HOME: folder, USERPROFILE: folder },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    throw new Error('The import fails');
+  }), /The import fails/);
+  assert.equal(active(store, 'project:news').length, 1);
+});
+
 test('several processes can create the same vaults at the same time', async (t) => {
   const { dataDir, store } = openStore(t);
   store.ensureVault('engineering');
