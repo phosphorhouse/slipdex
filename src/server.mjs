@@ -33,7 +33,7 @@ import { derivePassphraseKey, zeroBuffer } from './crypto.mjs';
 import { seedDemoWorkspace } from './demo-seed.mjs';
 import { readStudioAssets } from './studio-assets.mjs';
 import { buildMemoryRadar } from './radar.mjs';
-import { discoverExternalMemorySources, exportExternal, importExternal } from './interop.mjs';
+import { canonicalPath, discoverExternalMemorySources, exportExternal, importExternal } from './interop.mjs';
 import { harvestSessions } from './harvest.mjs';
 import {
   compileForkCapsule,
@@ -463,10 +463,20 @@ function sanitizeStaticDoctor(doc) {
   };
 }
 
-/** Turns a path from a form into a full path. "~" is the home folder, or the folder with the sample files in a demo. */
+/**
+ * Turns a path from a form into a full path. "~" is the home folder. A demo has its own home folder with sample
+ * files and reads and writes nothing outside of it, however the path is written.
+ */
 function resolveFormPath(value, demoRoot) {
-  const home = /^~(?=$|[\\/])/;
-  return path.resolve(home.test(value.trim()) ? value.trim().replace(home, () => demoRoot ? path.join(demoRoot, 'demo-home') : os.homedir()) : value);
+  const home = demoRoot ? path.join(demoRoot, 'demo-home') : os.homedir();
+  const target = path.resolve(demoRoot ? home : '.', value.trim().replace(/^~(?=$|[\\/])/, () => home));
+  if (demoRoot) {
+    const relative = path.relative(canonicalPath(home), canonicalPath(target));
+    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new SlipdexError('DEMO_PATH_CONFINED', 'The demo only uses its own sample folder. Start the path with ~/', { status: 403, exitCode: 2 });
+    }
+  }
+  return target;
 }
 
 function buildSyntheticDiscoveredSources(sessionCount = 4) {
@@ -1859,6 +1869,16 @@ export async function startStudioServer({
         return;
       }
 
+      if (method === 'POST' && pathname === '/api/v1/pairs/settle') {
+        const { vault, ...pair } = validateSchema(await readJsonBody(req, pathname), {
+          allowed: ['vault', 'aId', 'bId', 'aRev', 'bRev'],
+          required: ['aId', 'bId', 'aRev', 'bRev'],
+          rules: { aId: slipIdField, bId: slipIdField, aRev: slipIdField, bRev: slipIdField },
+        });
+        sendJson(res, 200, store.settlePair(normalizeVaultName(vault || 'engineering'), pair, humanCtx));
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/v1/proposals') {
         const vaultParam = parsedUrl.searchParams.get('vault');
         const status = parsedUrl.searchParams.get('status') || 'pending';
@@ -2077,7 +2097,7 @@ export async function startStudioServer({
 
       if (method === 'POST' && pathname === '/api/v1/hygiene/fix') {
         const body = validateSchema(await readJsonBody(req, pathname), {
-          allowed: ['action', 'vault', 'slipId', 'duplicateId', 'dryRun'],
+          allowed: ['action', 'vault', 'slipId', 'duplicateId', 'slipRev', 'duplicateRev', 'dryRun'],
           required: ['action'],
           rejectNull: true,
           rules: {
@@ -2085,6 +2105,8 @@ export async function startStudioServer({
             vault: nonEmptyString,
             slipId: slipIdField,
             duplicateId: slipIdField,
+            slipRev: slipIdField,
+            duplicateRev: slipIdField,
             dryRun: booleanField,
           },
         });

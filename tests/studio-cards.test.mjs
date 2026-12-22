@@ -8,7 +8,7 @@ import { createLeaseManager } from '../src/leases.mjs';
 import { createProfileStore } from '../src/profile.mjs';
 import { createSealedStore } from '../src/sealed.mjs';
 import { startStudioServer } from '../src/server.mjs';
-import { BOTH_RIGHT_LABEL, createSlipdexStore } from '../src/store.mjs';
+import { createSlipdexStore } from '../src/store.mjs';
 
 const human = { actor: 'human', sessionId: 'studio-cards', harness: 'web-ui' };
 const agent = { actor: 'agent', sessionId: 'studio-cards', harness: 'codex' };
@@ -147,28 +147,10 @@ test('review covers project vaults: conflicts, suggestions and findings', async 
   assert.equal(before.stale.contradictionCandidates.length, 1);
   assert.ok(before.audit.findings.some((finding) => finding.ruleId === 'BRAIN-003' && finding.source.startsWith('project:shop#')));
 
-  store.linkSlips('project:shop', { fromId: left.id, toId: right.id, edgeKind: 'relates_to', label: BOTH_RIGHT_LABEL }, human);
+  store.settlePair('project:shop', { aId: left.id, bId: right.id, aRev: 1, bRev: 1 }, human);
   const after = (await get('/api/v1/hygiene')).body;
   assert.equal(after.stale.contradictionCandidates.length, 0, 'a settled pair must not come back');
   assert.ok(!after.audit.findings.some((finding) => finding.ruleId === 'BRAIN-005'));
-});
-
-test('only a person can settle a conflict, also when the two entries are already linked', (t) => {
-  const { store } = openWorkspace(t);
-  const left = write(store, 'project:shop', 'Always use tabs for indentation in the shop repository');
-  const right = write(store, 'project:shop', 'Never use tabs for indentation in the shop repository');
-  const link = (fromId, toId, label, ctx) => store.linkSlips('project:shop', { fromId, toId, edgeKind: 'relates_to', label }, ctx);
-  const conflicts = () => store.runAuditStale({ ctx: human }).contradictionCandidates.length;
-  assert.equal(conflicts(), 1);
-
-  link(left.id, right.id, BOTH_RIGHT_LABEL, agent);
-  assert.equal(conflicts(), 1, 'an agent must not hide a conflict from the owner');
-  link(right.id, left.id, 'auto:shared-context', agent);
-  assert.equal(link(right.id, left.id, BOTH_RIGHT_LABEL, human).label, BOTH_RIGHT_LABEL);
-  assert.equal(conflicts(), 0);
-
-  link(right.id, left.id, 'same topic', agent);
-  assert.equal(conflicts(), 0, 'a later link from an agent must not undo the decision');
 });
 
 test('A title that was made from the text follows a correction, a written title stays', (t) => {

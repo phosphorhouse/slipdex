@@ -39,7 +39,7 @@ Save something when it is verified and will matter in a later session. Skip secr
 | User schedule or role | `slipdex remember "<detail>" --domain profile` (waits for the user's consent) |
 
 1. **Domain:** Reuse one from the radar or `slipdex taxonomy`. Create a lowercase `kebab-case` domain only when none fits.
-2. **Project:** Add `--project <repo-slug>` for facts about one repository. Slip IDs are unique only within a vault, so pass `--vault project:<repo-slug>` when you show or edit one.
+2. **Project:** Add `--project <repo-slug>` for facts about one repository. Slip IDs are unique only within a vault, so pass `--vault project:<repo-slug>` when you show or edit one. Other projects stay out of lists and audits.
 3. **Memory Language (`en` Default):** Save and search in English. Add 1-2 `--tags` in the user's language when it differs.
 
 ## Keep it correct
@@ -51,7 +51,7 @@ slipdex supersede <old-id> "<new rule>" --domain <domain> --rationale "<why>"
 slipdex edit <id> --if-rev <current-rev> --text "<refined text>"
 ```
 
-An edit to a human-verified slip becomes a proposal for the user to review. An entry saved with `--ttl` leaves search and start-up once the time is over; `slipdex edit <id> --if-rev <rev> --ttl none` keeps it.
+A change to a slip that the user checked or that is pinned becomes a suggestion (`"action": "proposed"`) that waits for the user. Do not save the same rule a second time to get around it. An entry saved with `--ttl` leaves search and start-up once the time is over; `slipdex edit <id> --if-rev <rev> --ttl none` keeps it.
 
 Put a reusable procedure in the skill that owns it and a reproducible failure in a test. Slipdex keeps the private or project-specific observation.
 

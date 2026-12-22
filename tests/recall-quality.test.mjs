@@ -145,12 +145,15 @@ test('the brain shim accepts every write flag of the older tool and exports to s
   const { slip } = JSON.parse(pinned.stdout);
   assert.equal(slip.pinned, true);
   assert.deepEqual(slip.files, ['a.md', 'b.md']);
-  assert.equal(cli(folder, 'brain-shim.mjs', ['supersede', '1', 'Prefer plain sentences', '--mutable']).status, 0);
+  const suggested = cli(folder, 'brain-shim.mjs', ['supersede', '1', 'Prefer plain sentences', '--mutable', '--json']);
+  assert.equal(JSON.parse(suggested.stdout).action, 'proposed', 'an agent only suggests a change to a pinned entry');
+  assert.equal(cli(folder, 'brain-shim.mjs', ['remember', 'Builds take four minutes']).status, 0);
+  assert.equal(cli(folder, 'brain-shim.mjs', ['supersede', '2', 'Builds take three minutes', '--mutable']).status, 0);
   assert.equal(cli(folder, 'brain-shim.mjs', ['handoff', 'save', 'Ship it', '--blockers', 'none left', '--project', 'demo']).status, 0);
   const exported = cli(folder, 'brain-shim.mjs', ['export']);
   assert.equal(exported.status, 0, exported.stderr);
   const rows = exported.stdout.trim().split('\n').map((line) => JSON.parse(line));
-  assert.equal(rows.filter((row) => row.type === 'slip').length, 2);
+  assert.equal(rows.filter((row) => row.type === 'slip').length, 3);
 });
 
 test('rows from the older tool keep their repository and stay replaced after an import', (t) => {

@@ -73,8 +73,6 @@ const PROTECTED_VAULTS = Object.freeze(['sealed-journal', 'personal-profile']);
 export const HYGIENE_FIX_ACTIONS = Object.freeze([
   'rebuild-fts', 'prune-broken-files', 'archive-low-signal', 'supersede-duplicate', 'fix-all-safe',
 ]);
-/** Label on a `relates_to` link that records "a person looked at this pair and both entries are right". */
-export const BOTH_RIGHT_LABEL = 'both are right';
 export const CLEANUP_SCOPES = Object.freeze(['cache', 'stale', 'vault', 'all']);
 const HYGIENE_PROMPT_INSTRUCTIONS = {
   'BRAIN-001': ['Review secret-bearing fields privately and remove all credentials.', '--title "<safe title>" --text "<safe text>" --fix "<safe fix>" --rationale "<safe rationale>" --alternatives "<safe alternatives>"'],
@@ -85,16 +83,45 @@ const HYGIENE_PROMPT_INSTRUCTIONS = {
   'BRAIN-009': ['Confirm whether this older or tentative entry was superseded by newer guidance; archive, supersede, or verify it.', '--text "<updated verified guidance>"'],
 };
 
-/** Pairs that a person already judged compatible, as `smallerId:largerId`. The same label from an agent does not count. */
-function settledPairs(db) {
-  const rows = db
-    .prepare(
-      `SELECT e.from_id, e.to_id FROM memory_edges e JOIN origins o ON o.origin_id = e.origin_id
-       WHERE e.edge_kind = 'relates_to' AND e.label = ? AND e.invalidated_at IS NULL AND o.source_actor = 'human'`
-    )
-    .all(BOTH_RIGHT_LABEL);
-  return new Set(rows.map((row) => pairKey(Number(row.from_id), Number(row.to_id))));
+/**
+ * "A person looked at these two entries and both are right." This is not a link: links can come from agents
+ * and carry notes. The decision holds for what the two entries said then, see `meaningOf`.
+ */
+const SETTLED_PAIRS_DDL = `
+CREATE TABLE IF NOT EXISTS settled_pairs (
+  low_id       INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+  high_id      INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+  low_meaning  TEXT NOT NULL,
+  high_meaning TEXT NOT NULL,
+  origin_id    TEXT NOT NULL REFERENCES origins(origin_id) ON DELETE RESTRICT,
+  settled_at   INTEGER NOT NULL,
+  PRIMARY KEY (low_id, high_id),
+  CHECK (low_id < high_id)
+) STRICT;`;
+
+/** Fingerprint of what an entry says. Tags, files, pins, dates and the like do not change its meaning. */
+function meaningOf({ kind, title, text, fix, rationale, alternatives }) {
+  return crypto.createHash('sha256').update(JSON.stringify([kind, title, text, fix, rationale, alternatives]), 'utf8').digest('hex');
 }
+
+/** Pairs that a person judged compatible and that still say the same, as `smallerId:largerId`. */
+function settledPairs(db, slips) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settled_pairs'").get()) return new Set();
+  const slipById = new Map(slips.map((slip) => [slip.id, slip]));
+  const unchanged = (id, meaning) => slipById.has(Number(id)) && meaningOf(slipById.get(Number(id))) === meaning;
+  const rows = db.prepare('SELECT low_id, high_id, low_meaning, high_meaning FROM settled_pairs').all()
+    .filter((row) => unchanged(row.low_id, row.low_meaning) && unchanged(row.high_id, row.high_meaning));
+  return new Set(rows.map((row) => pairKey(Number(row.low_id), Number(row.high_id))));
+}
+
+/** Entries that an agent may not change by itself: a person checked or locked them, or they are pinned. */
+function belongsToOwner({ humanVerified, legacyLocked, pinned }) {
+  return Boolean(humanVerified || legacyLocked || pinned);
+}
+
+const rowBelongsToOwner = (row) => belongsToOwner({
+  humanVerified: Number(row.human_verified) === 1, legacyLocked: Number(row.legacy_locked) === 1, pinned: safeJsonParse(row.body_json, {}).pinned,
+});
 
 /** The entry that replaced this one. The link stays when a replaced entry is active for a while. */
 function successorFromLinks(db, memoryId) {
@@ -550,7 +577,7 @@ function formatSlipRow(row, vaultName, vaultId) {
     state: String(row.state),
     humanVerified,
     legacyLocked,
-    locked: humanVerified || legacyLocked,
+    locked: belongsToOwner({ humanVerified, legacyLocked, pinned: body.pinned }),
     activeHash:
       String(row.state) === 'active'
         ? computeSlipHash({ kind: body.kind || 'fact', domain: body.domain || 'general', text: String(body.text || '') })
@@ -3266,7 +3293,7 @@ export function createSlipdexStore(opts = {}) {
         }
         if (
           isDivergentHistory ||
-          (!noRevisionChangeNeeded && authProv.sourceActor === 'agent' && (existingSlip.humanVerified || existingSlip.legacyLocked))
+          (!noRevisionChangeNeeded && authProv.sourceActor === 'agent' && belongsToOwner(existingSlip))
         ) {
           return {
             action: 'proposed',
@@ -3624,7 +3651,7 @@ export function createSlipdexStore(opts = {}) {
             if (!noRevisionChangeNeeded) {
               if (
                 isDivergentHistory ||
-                (authProv.sourceActor === 'agent' && (existingSlip.humanVerified || existingSlip.legacyLocked))
+                (authProv.sourceActor === 'agent' && belongsToOwner(existingSlip))
               ) {
                 const candidate = {
                   action: 'edit',
@@ -4187,9 +4214,8 @@ export function createSlipdexStore(opts = {}) {
         }
 
         const originId = insertOrigin(db, prov, now);
-        const isLocked = Number(cur.human_verified) === 1 || Number(cur.legacy_locked) === 1;
 
-        if (prov.sourceActor === 'agent' && isLocked) {
+        if (prov.sourceActor === 'agent' && rowBelongsToOwner(cur)) {
           const proposalId = `prop_${crypto.randomUUID().replace(/-/g, '')}`;
           const candidate = {
             action: 'edit',
@@ -4380,9 +4406,8 @@ export function createSlipdexStore(opts = {}) {
         }
 
         const originId = insertOrigin(db, prov, now);
-        const isLocked = Number(cur.human_verified) === 1 || Number(cur.legacy_locked) === 1;
 
-        if (prov.sourceActor === 'agent' && isLocked) {
+        if (prov.sourceActor === 'agent' && rowBelongsToOwner(cur)) {
           const proposalId = `prop_${crypto.randomUUID().replace(/-/g, '')}`;
           const candidate = {
             action: 'archive',
@@ -4528,9 +4553,8 @@ export function createSlipdexStore(opts = {}) {
         }
         const replacementTitle = synthesizeTitle(replacementBody.text, newInput.title);
         const originId = insertOrigin(db, prov, now);
-        const isLocked = Number(oldRow.human_verified) === 1 || Number(oldRow.legacy_locked) === 1;
 
-        if (prov.sourceActor === 'agent' && isLocked) {
+        if (prov.sourceActor === 'agent' && rowBelongsToOwner(oldRow)) {
           const proposalId = `prop_${crypto.randomUUID().replace(/-/g, '')}`;
           const candidate = {
             action: 'supersede',
@@ -4738,9 +4762,8 @@ export function createSlipdexStore(opts = {}) {
         }
 
         const originId = insertOrigin(db, prov, now);
-        const isLocked = Number(cur.human_verified) === 1 || Number(cur.legacy_locked) === 1;
 
-        if (prov.sourceActor === 'agent' && isLocked) {
+        if (prov.sourceActor === 'agent' && rowBelongsToOwner(cur)) {
           const proposalId = `prop_${crypto.randomUUID().replace(/-/g, '')}`;
           const candidate = {
             action: 'undo',
@@ -5351,6 +5374,11 @@ export function createSlipdexStore(opts = {}) {
           [existsFrom.tags, existsTo.tags],
           `Cannot link slips #${numFrom} -> #${numTo}: slip not found`
         );
+        if (edgeKind === 'supersedes' && prov.sourceActor === 'agent' && belongsToOwner(existsTo)) {
+          throw new SlipdexError('HUMAN_APPROVAL_REQUIRED', `Slip #${numTo} is checked or pinned, so only the owner can say that it was replaced`, {
+            status: 403, exitCode: 1, hint: 'Suggest a replacement with "slipdex supersede"; it waits for the owner.',
+          });
+        }
         const existing = db
           .prepare(
             `SELECT edge_id, from_id, to_id, edge_kind, label, valid_from, valid_until, invalidated_at, origin_id, created_at
@@ -5366,18 +5394,12 @@ export function createSlipdexStore(opts = {}) {
           );
         }
 
-        // Two entries can hold only one link of a kind per direction, often one that was made automatically.
-        // The decision of a person takes over that link; otherwise it would be lost without a word.
-        const settles = edgeKind === 'relates_to' && label === BOTH_RIGHT_LABEL && prov.sourceActor === 'human';
-        if (existing && !settles) {
+        if (existing) {
           return formatEdgeRow(existing, vaultMeta.name);
         }
 
         const originId = insertOrigin(db, prov, now);
-        if (existing) {
-          db.prepare('UPDATE memory_edges SET label = ?, invalidated_at = NULL, origin_id = ? WHERE edge_id = ?').run(label, originId, existing.edge_id);
-          return formatEdgeRow({ ...existing, label, invalidated_at: null, origin_id: originId }, vaultMeta.name);
-        }
+
         const edgeId = `edge_${crypto.randomUUID().replace(/-/g, '')}`;
         db.prepare(
           `INSERT INTO memory_edges(edge_id, from_id, to_id, edge_kind, label, valid_from, valid_until, invalidated_at, origin_id, created_at)
@@ -5409,6 +5431,39 @@ export function createSlipdexStore(opts = {}) {
       syncPacksAfterOpenVaultMutation(vaultMeta.name, ctx);
     }
     return edgeRes;
+  }
+
+  /**
+   * Records that a person looked at two entries and both are right. `aRev` and `bRev` are the versions that
+   * the person saw. The pair comes up again as soon as one of them says something else.
+   */
+  function settlePair(vaultName, { aId, bId, aRev, bRev } = {}, ctx = {}) {
+    assertWritable(ctx);
+    const vaultMeta = requireAuthorizedVault(vaultName, { operation: 'write', ctx });
+    const prov = resolveOriginProvenance(ctx);
+    if (prov.sourceActor !== 'human') {
+      throw new SlipdexError('HUMAN_APPROVAL_REQUIRED', 'Only the owner can say that two entries are both right', { status: 403, exitCode: 1 });
+    }
+    const seen = [{ id: Number(aId), rev: Number(aRev) }, { id: Number(bId), rev: Number(bRev) }].sort((a, b) => a.id - b.id);
+    if (seen.some(({ id, rev }) => !positiveSlipId(id) || !positiveSlipId(rev)) || seen[0].id === seen[1].id) {
+      throw new SlipdexError('INVALID_INPUT', 'settlePair needs two different entries and the versions that were seen', { status: 422, exitCode: 2 });
+    }
+    return withVaultDb(vaultMeta, { readOnly: false }, (db) => withImmediateTx(db, () => {
+      const [low, high] = seen.map(({ id, rev }) => {
+        const slip = loadSlipById(db, vaultMeta.name, vaultMeta.vaultId, id);
+        if (!slip) throw new SlipdexError('SLIP_NOT_FOUND', `Slip #${id} not found in vault "${vaultMeta.name}"`, { status: 404, exitCode: 1 });
+        if (slip.headRev !== rev) {
+          throw new SlipdexError('REV_CONFLICT', `Slip #${id} changed since it was shown: expected rev ${rev}, head is ${slip.headRev}`, { status: 409, exitCode: 1 });
+        }
+        return slip;
+      });
+      db.exec(SETTLED_PAIRS_DDL);
+      const now = Date.now();
+      db.prepare(
+        `INSERT OR REPLACE INTO settled_pairs(low_id, high_id, low_meaning, high_meaning, origin_id, settled_at) VALUES (?, ?, ?, ?, ?, ?)`
+      ).run(low.id, high.id, meaningOf(low), meaningOf(high), insertOrigin(db, prov, now), now);
+      return { settled: true, vault: vaultMeta.name, aId: low.id, bId: high.id };
+    }));
   }
 
   function queryVaultRanked(vaultMeta, rawQuery, optsQuery) {
@@ -6533,7 +6588,7 @@ export function createSlipdexStore(opts = {}) {
         }
 
         const nowAuditMs = Date.now();
-        const settled = settledPairs(db);
+        const settled = settledPairs(db, slips);
         for (const group of byDomain.values()) {
           const flaggedDuplicatePairs = new Set();
           const wordsOf = new Map(group.map((slip) => [slip.id, nonStopwordTokenSet(slip.text)]));
@@ -6824,7 +6879,7 @@ export function createSlipdexStore(opts = {}) {
     return affectedSlips;
   }
 
-  function applyHygieneFix({ action, vault, slipId, duplicateId, dryRun = false, ctx = {} } = {}) {
+  function applyHygieneFix({ action, vault, slipId, duplicateId, slipRev, duplicateRev, dryRun = false, ctx = {} } = {}) {
     assertWritable(ctx);
     assertMaintenanceHuman(ctx);
     if (!HYGIENE_FIX_ACTIONS.includes(action) || typeof dryRun !== 'boolean' ||
@@ -6895,6 +6950,9 @@ export function createSlipdexStore(opts = {}) {
         const keeper = loadSlipById(db, meta.name, meta.vaultId, slipId);
         const duplicate = loadSlipById(db, meta.name, meta.vaultId, duplicateId);
         if (!keeper || !duplicate) throw new SlipdexError('SLIP_NOT_FOUND', 'Both slips must exist in the same vault.', { status: 404 });
+        if ((slipRev !== undefined && keeper.headRev !== slipRev) || (duplicateRev !== undefined && duplicate.headRev !== duplicateRev)) {
+          throw new SlipdexError('REV_CONFLICT', 'One of the two slips changed since it was shown.', { status: 409 });
+        }
         if (duplicate.state === 'superseded' && duplicate.supersededBy === keeper.id) return 0;
         if (keeper.state !== 'active' || duplicate.state !== 'active') {
           throw new SlipdexError('SLIP_STATE_CONFLICT', 'Both slips must be active before superseding a duplicate.', { status: 409 });
@@ -6996,6 +7054,7 @@ export function createSlipdexStore(opts = {}) {
     const prevFloor = Number(db.prepare("SELECT value FROM vault_meta WHERE key = 'id_floor'").get()?.value ?? 0);
     const nextFloor = Math.max(prevMax, Number.isSafeInteger(prevFloor) ? prevFloor : 0);
     db.exec(`
+      DROP TABLE IF EXISTS settled_pairs;
       DROP TABLE IF EXISTS deferred_import_edges;
       DROP TABLE IF EXISTS accepted_import_ancestry;
       DROP TABLE IF EXISTS import_ledger;
@@ -7229,7 +7288,7 @@ export function createSlipdexStore(opts = {}) {
           .prepare("SELECT from_id, to_id, label FROM memory_edges WHERE edge_kind = 'contradicts' AND invalidated_at IS NULL")
           .all();
         const slipById = new Map(slips.map((s) => [s.id, s]));
-        const seenPairs = settledPairs(db);
+        const seenPairs = settledPairs(db, slips);
 
         for (const e of explicitEdges) {
           const a = slipById.get(Number(e.from_id));
@@ -7241,8 +7300,8 @@ export function createSlipdexStore(opts = {}) {
           contradictionCandidates.push({
             vault: v.name,
             reason: e.label || 'explicit-contradicts-edge',
-            a: { id: a.id, title: a.title, text: a.text },
-            b: { id: b.id, title: b.title, text: b.text },
+            a: { id: a.id, headRev: a.headRev, title: a.title, text: a.text },
+            b: { id: b.id, headRev: b.headRev, title: b.title, text: b.text },
           });
         }
 
@@ -7257,8 +7316,8 @@ export function createSlipdexStore(opts = {}) {
               contradictionCandidates.push({
                 vault: v.name,
                 reason: 'directive-polarity-conflict',
-                a: { id: slips[i].id, title: slips[i].title, text: slips[i].text },
-                b: { id: slips[j].id, title: slips[j].title, text: slips[j].text },
+                a: { id: slips[i].id, headRev: slips[i].headRev, title: slips[i].title, text: slips[i].text },
+                b: { id: slips[j].id, headRev: slips[j].headRev, title: slips[j].title, text: slips[j].text },
               });
             }
           }
@@ -7507,6 +7566,7 @@ export function createSlipdexStore(opts = {}) {
     decideProposal,
     attachDeferredProposalEdge,
     linkSlips,
+    settlePair,
     recallSlips,
     buildContextPack,
     getGraph,

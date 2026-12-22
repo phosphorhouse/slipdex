@@ -884,7 +884,7 @@ export function importExternal({
 
           const isIntraBatchDivergent = !prevIsPrefixOfNext && !nextIsPrefixOfPrev;
           const isLockedAgentAdvance =
-            !nextIsPrefixOfPrev && effectiveActor === 'agent' && (prior.humanVerified || prior.legacyLocked);
+            !nextIsPrefixOfPrev && effectiveActor === 'agent' && (prior.humanVerified || prior.legacyLocked || prior.pinned);
           if (isIntraBatchDivergent || isLockedAgentAdvance) {
             warnings.push('An imported slip was queued as a proposal.');
             proposedItems.set(item, null);
@@ -913,6 +913,7 @@ export function importExternal({
           acceptedAncestry: Array.isArray(previewRes.acceptedAncestry) ? [...previewRes.acceptedAncestry] : [],
           humanVerified: Boolean(previewRes.slip?.humanVerified),
           legacyLocked: Boolean(previewRes.slip?.legacyLocked),
+          pinned: Boolean(previewRes.slip?.pinned ?? item.pinned),
         });
         if (previewRes.action === 'inserted') report.imported++;
         if (previewRes.action === 'dedup-hit') report.deduplicated++;
@@ -996,9 +997,15 @@ export function importExternal({
       const key = JSON.stringify([from.vault, from.id, to.id, edge.kind]);
       if (importedEdges.has(key)) continue;
       importedEdges.add(key);
-      if (dryRun !== true) store.linkSlips(from.vault, {
-        fromId: from.id, toId: to.id, edgeKind: edge.kind, label: edge.label, validFrom: edge.validFrom, validUntil: edge.validUntil,
-      }, ingestion);
+      try {
+        if (dryRun !== true) store.linkSlips(from.vault, {
+          fromId: from.id, toId: to.id, edgeKind: edge.kind, label: edge.label, validFrom: edge.validFrom, validUntil: edge.validUntil,
+        }, ingestion);
+      } catch (error) {
+        if (error?.code !== 'HUMAN_APPROVAL_REQUIRED') throw error;
+        warnings.push('Left out a link: only the owner can say that a checked or pinned entry was replaced.');
+        continue;
+      }
       report.edgesImported++;
     }
     if (dryRun !== true) {
@@ -1016,7 +1023,8 @@ export function importExternal({
   return report;
 }
 
-function canonicalPath(target) {
+/** The real path of a target that may not exist yet: links in the part that exists are followed. */
+export function canonicalPath(target) {
   const tail = [];
   let parent = target;
   while (!stat(parent)) {

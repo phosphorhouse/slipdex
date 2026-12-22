@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { seedDemoWorkspace } from '../src/demo-seed.mjs';
 import { exportExternal, importExternal } from '../src/interop.mjs';
 import { createLeaseManager } from '../src/leases.mjs';
 import { listMemoryPackIndex, syncMemoryPacks, updateHooklessClientPackIndexes } from '../src/packs.mjs';
+import { createProfileStore } from '../src/profile.mjs';
 import { buildMemoryRadar } from '../src/radar.mjs';
+import { createSealedStore } from '../src/sealed.mjs';
+import { startStudioServer } from '../src/server.mjs';
 import { createSlipdexStore } from '../src/store.mjs';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'slipdex.mjs');
@@ -155,4 +160,46 @@ test('the command line and the tool server work out the project of the agent fro
   const status = run(['mcp'], `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'slipdex_vault_status', arguments: {} } })}\n`).stdout;
   assert.match(status, /shop/);
   assert.doesNotMatch(status, /blog/);
+});
+
+test('the Studio demo reads and writes only its own sample folder', async (t) => {
+  const { folder, dataDir, store, leaseManager } = openStore(t);
+  seedDemoWorkspace(dataDir);
+  const profileStore = createProfileStore({ dataDir, env: {}, leaseManager });
+  const sealedStore = createSealedStore({ dataDir, env: {}, leaseManager });
+  const server = await startStudioServer({ store, profileStore, sealedStore, leaseManager, port: 0, demo: true, customSessionDirs: [], browserLauncher() {} });
+  try {
+    const outside = path.join(folder, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'secret.jsonl'), '{"text":"A file outside of the demo"}\n');
+    fs.symlinkSync(outside, path.join(dataDir, 'demo-home', 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+    const origin = `http://127.0.0.1:${server.port}`;
+    const send = (target, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+      const request = http.request(origin + target, { method, headers }, (response) => {
+        let text = '';
+        response.on('data', (chunk) => { text += chunk; });
+        response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, text }));
+      });
+      request.on('error', reject);
+      request.end(body && JSON.stringify(body));
+    });
+    const cookie = (await send(new URL(server.launchUrl).pathname)).headers['set-cookie'][0].split(';')[0];
+    const post = (target, body) => send(target, { method: 'POST', body, headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' } });
+
+    for (const place of ['~/../../outside', '~\\..\\..\\outside', outside, '../../outside', '~/linked']) {
+      if (place.includes('\\..') && process.platform !== 'win32') continue;
+      const read = await post('/api/v1/interop/import', { sourcePath: `${place}/secret.jsonl`, format: 'native-jsonl', dryRun: true });
+      assert.equal(read.status, 403, `${place}: ${read.text}`);
+      assert.doesNotMatch(read.text, /outside of the demo/);
+      assert.equal((await post('/api/v1/interop/export', { targetPath: `${place}/copy.jsonl`, format: 'native-jsonl' })).status, 403, place);
+    }
+    assert.deepEqual(fs.readdirSync(outside), ['secret.jsonl']);
+    const inside = await post('/api/v1/interop/export', { targetPath: '~/copy.jsonl', format: 'native-jsonl' });
+    assert.equal(inside.status, 200, inside.text);
+    assert.ok(fs.existsSync(path.join(dataDir, 'demo-home', 'copy.jsonl')));
+  } finally {
+    await server.close();
+    profileStore.close();
+    sealedStore.close();
+  }
 });

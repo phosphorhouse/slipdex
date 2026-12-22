@@ -24,7 +24,7 @@ function buildMcpServerInstructions(memoryLanguage = 'en') {
     '1. At session start, call slipdex_vault_status (or slipdex_context_pack) once to view consented user identity, existing vaults, domains, and top tags.',
     '2. Use shared identity fields naturally when greeting or assisting the user, and query slipdex_recall dynamically when topic domains match.',
     `3. Reuse an existing domain from taxonomy when saving memories (create a clean kebab-case domain only when needed; pass project only inside a real repo). ${langRule}`,
-    '4. Record durable findings via slipdex_remember: preference (user rules, pinned:true), gotcha (bug cause + fix), decision (choice + rationale; pass tentative:true or ttl for exploratory plans), fact (verified benchmark/spec), or pattern (reusable setup). If potentialConflicts is non-empty on write, supersede or edit the conflicting slip instead of duplicating rules; use slipdex_propose_edit for locked slips.',
+    '4. Record durable findings via slipdex_remember: preference (user rules, pinned:true), gotcha (bug cause + fix), decision (choice + rationale; pass tentative:true or ttl for exploratory plans), fact (verified benchmark/spec), or pattern (reusable setup). If potentialConflicts is non-empty on write, supersede or edit the conflicting slip instead of duplicating rules; use slipdex_propose_edit for checked or pinned slips: your change then waits for the owner.',
   ].join(' ');
 }
 
@@ -47,7 +47,7 @@ const tools = [
   tool('slipdex_remember', 'Remember a slip or queue it for review. Returns potentialConflicts when overlapping active or pinned slips exist.', {
     ...memoryFields, vault: string, project: string, domain: string, kind, pinned: boolean, tentative: boolean, ttl: string,
   }, ['text'], false),
-  tool('slipdex_propose_edit', 'Submit an edit against a specific slip revision.', {
+  tool('slipdex_propose_edit', 'Submit an edit against a specific slip revision. A checked or pinned slip is not changed; the edit becomes a suggestion for the owner.', {
     ...memoryFields, vault: string, id: integer, ifRev: integer, tentative: boolean, ttl: string,
   }, ['id', 'ifRev'], false, false),
   tool('slipdex_session_fork', 'Build a fork capsule from a local session.', {

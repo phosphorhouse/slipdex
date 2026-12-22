@@ -7,7 +7,7 @@ All notable changes to Slipdex are documented in this file.
 ### Added
 - **Studio rebuilt around cards:** The first view lists all cards of every vault, newest first, next to one open card that answers whether it is still true, where it came from and whether agents use it. Review collects agent suggestions, contradictions, expired cards and lookalikes. "What agents see" shows the exact start-up summary and search answer. Map, personal details, vaults, sessions, import and export, and settings are under More. Former addresses (`#constellation`, `#slips`, `#hygiene`) still work.
 - **`GET /api/v1/cards` and `GET /api/v1/start-summary`:** A newest-first list over all readable vaults with filters, and the start-up summary of a project.
-- **"Both are right":** A pair of cards that only looks like a contradiction can be settled, and it does not come up again. Only a person can settle a pair, and it also works for cards that are already linked.
+- **"Both are right":** A pair of cards that only looks like a contradiction can be settled, and it does not come up again. Only a person can settle a pair, links and notes stay as they are, and the pair comes back when one of the cards says something else.
 - **`slipdex audit <file|folder>`:** Checks a rules file for secrets and weak entries.
 - **Recall fixture (`tests/fixtures`):** Loosely worded English and Turkish questions with expected answers.
 
@@ -16,7 +16,18 @@ All notable changes to Slipdex are documented in this file.
 - **Studio opens a large memory without waiting for the checks:** Cards appear first. With 2,000 cards the checks themselves take about 0.5 s instead of 3.5 s.
 - **The Studio client is split into files under `public/client/`.** There is still no build step and no runtime dependency.
 
+- **Pinned entries belong to the owner:** An agent that wants to change, archive, replace or restore a pinned entry creates a suggestion, as it already did for checked entries.
+- **Agents see their own project only:** Suggestions, audits, counts, packs and the start-up summary leave out other projects. `--vault project:<slug>` still opens one by name.
+- **An import without `--vault` puts each entry back where it belongs,** and is saved completely or not at all.
+- **`supersede` keeps what you do not name:** Files, alternatives, tags, fix, rationale, pin and end date come over from the old entry.
+
 ### Fixed
+- Private notes stay in the private vault when an imported row also names a project.
+- End dates and trial marks survive export and import, in every format that can carry them. Rule files for agents leave out expired entries.
+- `handoff save --out` writes only `.md` and `.txt` files, and a failed save leaves the earlier handoff in place.
+- An entry that was replaced, restored and replaced again knows its successor.
+- An agent can no longer name a successor for a checked or pinned entry through a link.
+- The Studio demo reads and writes only its own sample folder.
 - Expired entries no longer appear in search, memory packs and the start-up summary.
 - The start-up summary shows newly pinned rules, the pack of the current project and the next step of the last handoff.
 - Audits, conflict checks and the suggestion inbox cover every readable vault, not only `engineering`.

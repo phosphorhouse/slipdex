@@ -46,7 +46,7 @@ No cloud accounts. No vector-DB daemons. Zero npm runtime packages.
 - **Write-Time Conflict Detection & Tentative/TTL Hygiene (`BRAIN-009`):** `prefer`, `decision`, `gotcha`, and `remember` run local FTS5 BM25 + domain/tag/directive overlap checks against active slips (prioritizing `pinned` rules) and surface structured `potentialConflicts` with suggested `supersede` / `edit` commands so new decisions never silently coexist with stale pinned rules. Exploratory plans can carry `--tentative` and `--ttl <duration>` (e.g. `14d`), and `slipdex audit` (`BRAIN-009`) highlights expired slips and older overlapping decisions overshadowed by newer locked ones.
 - **One-Command Multi-Agent Onboarding (`slipdex init`):** Auto-detects installed harnesses, installs compact global rules + `SKILL.md` + lifecycle hooks, merges MCP configs non-destructively (or pass `--no-mcp` for zero-overhead CLI + Hooks + Packs mode), creates your Desktop Studio shortcut, and reconciles any legacy `brain.db` store with `0` data loss.
 - **Historical Session Harvester (`slipdex harvest`):** Scans local transcripts across Antigravity, Codex, Claude Code, and OpenCode to extract recurring preferences, root-cause fixes, and architectural decisions with `BRAIN-001` secret scrubbing and 100% provenance idempotency (plus `--agent-pack` / `--apply-pack`).
-- **Anti-Self-Lobotomy Revision Lineage:** Append-only `memory_revisions` and `origins` tables guarded by SQLite `BEFORE UPDATE` / `BEFORE DELETE` triggers. Agent edits targeting `human_verified = 1` or `legacy_locked = 1` slips open reviewable diff proposals in `memory_proposals` instead of mutating head directly.
+- **Anti-Self-Lobotomy Revision Lineage:** Append-only `memory_revisions` and `origins` tables guarded by SQLite `BEFORE UPDATE` / `BEFORE DELETE` triggers. Agent edits targeting `human_verified = 1`, `legacy_locked = 1` or pinned slips open reviewable diff proposals in `memory_proposals` instead of mutating head directly.
 - **Consent-First Identity Card & X25519 Sealed Journal:** 11-field profile card (`name`, `role`, `routine`, `focus`, `email`, `age`, `timezone`, `location`, `handles`, `languages`, `hardware`) encrypted at rest (`scrypt` + `ChaCha20-Poly1305`) where newly heard routines/roles queue as pending candidates until human approval, paired with a `write-only` `sealed-journal` (`X25519` + `HKDF-SHA256` + `ChaCha20-Poly1305`).
 - **Studio for the owner (English and Turkish, light and dark, 375 px phones to wide screens):** **Cards** lists everything your agents remember, newest first, with search and filters across all vaults. You can correct, replace, pin, archive or confirm a card and bring back any earlier version. **Review** collects agent suggestions, contradictions and expired cards. **What agents see** shows the exact start-up summary and the answer to a question. The link map, personal details, vaults and access, sessions, import and export, and settings are under **More**. The desktop shortcut (`.lnk` on Windows, `.desktop` on Linux, `.app` on macOS) reuses a running Studio, which stops by itself after `--idle-timeout` (default `30m`).
 
@@ -178,7 +178,7 @@ Default data root (override with `SLIPDEX_HOME` or `--data-dir`):
 | Vault / Scope | Store Kind | Access Mode | Default Agent Behavior |
 | :--- | :--- | :--- | :--- |
 | `engineering` | `text` | `read-write` (`open`) | Compiled into `packs/<domain>.md` and included in default `radar`, `taxonomy`, `recall`, and `context-pack`. |
-| `project:<slug>` | `text` | `read-write` (`open`) | Compiled into `packs/project--<slug>.md`; included when `--project <slug>` or repo `cwd` matches. |
+| `project:<slug>` | `text` | `read-write` (`open`) | Compiled into `packs/project--<slug>.md`; included when `--project <slug>` or repo `cwd` matches. Lists, audits, proposals and the start-up summary of an agent leave out other projects; `--vault project:<slug>` opens one by name. |
 | `<named-vault>` (e.g. `ops`, `trading`, `hobby`) | `text` | `on-demand` (`gated` / `encrypted`) | **Never** compiled to `packs/`; excluded from defaults until explicit `--vault` + active human lease. |
 | `personal-profile` | `profile` | `on-demand` | Raw DB blocked; agents receive only consented `Shared identity` JSON when `card_enabled = 1`. |
 | `sealed-journal` | `sealed` | `write-only` (`encrypted`) | Public-key append only; zero agent read surface, never exported to `packs/`, zero counts exposed. |
@@ -198,9 +198,9 @@ Default data root (override with `SLIPDEX_HOME` or `--data-dir`):
 | `slipdex harvest` | Extract slips from past agent sessions (`--since`, `--dry-run`, `--agent-pack`, `--apply-pack`). |
 | `slipdex desktop install\|open\|status\|uninstall` | Manage the zero-console OS shortcut and singleton Studio lifecycle (`--idle-timeout`). |
 | `slipdex remember\|gotcha\|decision\|prefer` | Capture a slip with automatic conflict detection (`potentialConflicts`), cross-domain linking, `--tentative`/`--ttl`, and `BRAIN-001` secret blocking (`--stdin`, `--input-json`). |
-| `slipdex edit <id> --if-rev <N>` | CAS revision edit; creates a pending proposal when an agent targets a locked slip. |
+| `slipdex edit <id> --if-rev <N>` | CAS revision edit; creates a pending proposal when an agent targets a checked or pinned slip. |
 | `slipdex undo <id> --to-rev <R> --if-rev <N>` | Restore revision `R` as a new head revision `N + 1` without deleting history. |
-| `slipdex supersede <oldId> ...` | Mark old slip `superseded`, insert replacement, and record a `supersedes` edge. |
+| `slipdex supersede <oldId> ...` | Mark old slip `superseded`, insert replacement, and record a `supersedes` edge. Fields that you do not name are kept. |
 | `slipdex recall <query>` | Ranked FTS5 + RRF search in English and Turkish. Hits marked `"match": "partial"` share only some words with the question. `--no-touch` disables `hit_count` updates. |
 | `slipdex context-pack <query>` | Balanced sub-budget pack (`sharedProfile`, `preferences`, `gotchas`, `decisionsAndPatterns`). |
 | `slipdex proposals list\|approve\|reject` | Inspect and decide pending agent proposals with stale `base_rev` and review fingerprint protection. |
@@ -209,7 +209,7 @@ Default data root (override with `SLIPDEX_HOME` or `--data-dir`):
 | `slipdex request-access <vault>` / `slipdex lease list\|grant\|revoke` / `slipdex lock --all` | Request out-of-band OS approval, manage scoped temporary vault leases, or trigger immediate panic lock. |
 | `slipdex session start --off-the-record` | Enable zero-write off-the-record session latch. |
 | `slipdex sessions list\|show\|distill\|harvest` / `slipdex fork` | Browse local harness sessions, distill/harvest turns, or compile Turn `#N` Fork Capsules. |
-| `slipdex import` / `slipdex export` | Run 2-way sync across all 8 ecosystem adapters (`--dry-run` supported). |
+| `slipdex import` / `slipdex export` | Run 2-way sync across all 8 ecosystem adapters (`--dry-run` supported). Without `--vault` an import puts each entry back into the vault that the file names. An import is saved completely or not at all. |
 | `slipdex ui` (alias `studio`) | Start or reuse hardened `127.0.0.1` Visual Studio (`--singleton`, `--idle-timeout`, `--demo`). |
 | `slipdex export-static <dir>` | Emit a static, CSP-clean studio bundle (`index.html`, `styles.css`, `app.js`, `i18n.js`, `client/`, `demo-data.js`) that also opens from a folder. |
 | `slipdex audit [file\|folder] [--fix\|--prompt]` / `slipdex audit-stale` / `slipdex doctor` | Run `BRAIN-001..009` hygiene checks (including tentative/expired decision overlaps), deterministic safe auto-fixes (`--fix`), copyable agent fix prompt (`--prompt`), pack-aware stale checks, and SQLite health checks. |
