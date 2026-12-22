@@ -9,7 +9,7 @@ function filteredSessions() {
 async function selectSession(sessionRef) {
   const version = ++timelineVersion;
   if (mode === 'live') {
-    const loaded = await api('/sessions/' + pathPart(sessionRef));
+    const loaded = await api('/sessions/' + pathPart(sessionRef)).catch((error) => { if (version === timelineVersion) throw error; });
     if (version !== timelineVersion) return;
     timeline = loaded;
   } else {

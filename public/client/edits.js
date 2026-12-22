@@ -161,7 +161,7 @@ async function refreshMemory() {
     state.proposals = all(proposals.proposals);
     state.vaults = all(vaults.vaults);
   }
-  pack = startSummary = null;
+  forgetAnswers();
   renderAtlas();
   rebuildGraph();
   buildNav();

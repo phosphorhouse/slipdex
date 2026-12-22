@@ -5,16 +5,30 @@
 let agentProject = '';
 let packQuery = '';
 let packBudget = 1200;
+let startVersion = 0;
+let packVersion = 0;
 
 const projectNames = () => vaultNames().filter((name) => name.startsWith('project:')).map(vaultLabel);
 
+/** After a change to the memory, an answer from before it no longer counts, not even one that is still on its way. */
+function forgetAnswers() {
+  pack = startSummary = null;
+  ++startVersion;
+  ++packVersion;
+}
+
 async function loadStartSummary() {
+  const version = ++startVersion;
   startSummary = null;
+  let loaded;
   try {
-    startSummary = mode === 'live' ? await api('/start-summary' + qs({ project: agentProject })) : state.startSummaries?.[agentProject] || { markdown: '' };
+    loaded = mode === 'live' ? await api('/start-summary' + qs({ project: agentProject })) : state.startSummaries?.[agentProject] || { markdown: '' };
   } catch (error) {
-    startSummary = { error: error.message };
+    loaded = { error: error.message };
   }
+  // The owner may have chosen another project while this one was loading.
+  if (version !== startVersion) return;
+  startSummary = loaded;
   if (active === 'agents') updateStartSummary();
 }
 
@@ -34,8 +48,19 @@ function updateStartSummary() {
 async function askLikeAgent() {
   const query = clean(packQuery);
   if (!query) return;
-  pack = mode === 'live' ? await api('/context-pack', 'POST', { query, budget: packBudget, project: agentProject || undefined })
-    : await staticPack(query, packBudget, agentProject);
+  const version = ++packVersion;
+  const [budget, project] = [packBudget, agentProject];
+  // An answer belongs to the question, limit and project on the page. Anything else is too late, errors included.
+  const current = () => version === packVersion && query === clean(packQuery) && budget === packBudget && project === agentProject;
+  let answer;
+  try {
+    answer = mode === 'live' ? await api('/context-pack', 'POST', { query, budget, project: project || undefined }) : await staticPack(query, budget, project);
+  } catch (error) {
+    if (current()) throw error;
+    return;
+  }
+  if (!current()) return;
+  pack = answer;
   updatePack();
 }
 
@@ -79,6 +104,8 @@ function renderAgents() {
           agentProject = event.target.value;
           void loadStartSummary();
           updateStartSummary();
+          pack = null;
+          updatePack();
           void askLikeAgent().catch((error) => notify(error.message));
         },
       }))),

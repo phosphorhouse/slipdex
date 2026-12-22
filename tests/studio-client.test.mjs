@@ -387,6 +387,92 @@ test('Replacing a card in the static demo keeps the same fields', () => {
   assert.deepEqual([waiting.proposal.candidate.action, waiting.proposal.candidate.replacement.body.text, waiting.old.state], ['supersede', 'New text', 'active']);
 });
 
+/** A live client whose answers arrive when the test says so: `answer(part of the address, body or error)`. */
+function slowClient(state) {
+  const waiting = [];
+  const client = openClient({ mode: 'live', state, fetch: (target, body) => new Promise((resolve) => waiting.push({ target, body, resolve })) });
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  return { ...client, waiting, async answer(fits, body, status = 200) {
+    const index = waiting.findIndex((request) => fits(request.target, request.body));
+    assert.notEqual(index, -1, 'a request is waiting');
+    waiting.splice(index, 1)[0].resolve({ status, body });
+    await settled();
+  } };
+}
+
+test('What agents see never shows an answer for another project, question or limit', async () => {
+  const pack = (title) => ({ sections: { gotchas: [{ id: 1, vault: 'engineering', title }] }, estimatedTokens: 5, budgetTokens: 1200, markdown: title });
+  const start = () => {
+    const client = slowClient({ vaults: [{ name: 'project:shop' }, { name: 'project:blog' }] });
+    client.run('active = "agents"; packQuery = "how to deploy"; startSummary = { markdown: "x" }; renderAgents()');
+    const choose = (project) => client.byId('agents').control('project').listeners.change({ target: { value: project } });
+    return { ...client, choose, summary: () => client.byId('start-summary').textContent, result: () => client.byId('pack-result').textContent };
+  };
+  const summaryOf = (project) => (target) => target.includes('/start-summary?project=' + project);
+  const packOf = (project) => (target, body) => target.endsWith('/context-pack') && body.project === project;
+
+  const late = start();
+  late.choose('shop');
+  late.choose('blog');
+  await late.answer(summaryOf('blog'), { markdown: 'Blog summary' });
+  await late.answer(packOf('blog'), pack('Blog card'));
+  await late.answer(summaryOf('shop'), { markdown: 'Shop summary' });
+  await late.answer(packOf('shop'), pack('Shop card'));
+  assert.match(late.summary(), /Blog summary/);
+  assert.match(late.result(), /Blog card/);
+
+  const failing = start();
+  failing.choose('shop');
+  failing.choose('blog');
+  await failing.answer(summaryOf('blog'), { markdown: 'Blog summary' });
+  await failing.answer(packOf('blog'), pack('Blog card'));
+  await failing.answer(summaryOf('shop'), { detail: 'Shop is locked' }, 403);
+  await failing.answer(packOf('shop'), { detail: 'Shop is locked' }, 403);
+  assert.match(failing.summary(), /Blog summary/);
+  assert.match(failing.result(), /Blog card/);
+  assert.equal(failing.byId('toast').textContent, '');
+
+  const switched = start();
+  switched.choose('shop');
+  await switched.answer(packOf('shop'), pack('Shop card'));
+  switched.choose('blog');
+  assert.doesNotMatch(switched.result(), /Shop card/, 'nothing of the old project stays while the new one loads');
+  await switched.answer(packOf('blog'), { detail: 'Blog is locked' }, 403);
+  assert.equal(switched.byId('toast').textContent, 'Blog is locked');
+
+  for (const change of ['packQuery = "how to test"', 'packBudget = 400']) {
+    const asked = start();
+    void asked.run('askLikeAgent()');
+    asked.run(change);
+    await asked.answer((target) => target.endsWith('/context-pack'), pack('Old answer'));
+    assert.doesNotMatch(asked.result(), /Old answer/, change);
+  }
+  const outdated = start();
+  void outdated.run('askLikeAgent()');
+  outdated.run('forgetAnswers()');
+  await outdated.answer((target) => target.endsWith('/context-pack'), pack('Before the change'));
+  assert.doesNotMatch(outdated.result(), /Before the change/);
+});
+
+test('An error of a search or session that the owner has left behind stays silent', async () => {
+  const search = slowClient();
+  const type = (q) => search.run('cardFilters = { ...noCardFilters, q: values }; loadCards().catch((error) => notify(error.message))', q);
+  type('a');
+  type('ab');
+  await search.answer((target) => target.includes('q=ab'), { items: [] });
+  await search.answer((target) => target.includes('q=a&'), { detail: 'Too slow' }, 500);
+  assert.equal(search.byId('toast').textContent, '');
+
+  const sessions = slowClient();
+  const open = (id) => sessions.run('selectSession(values).catch((error) => notify(error.message))', id);
+  open('one');
+  open('two');
+  await sessions.answer((target) => target.endsWith('/two'), { sessionId: 'two', turns: [] });
+  await sessions.answer((target) => target.endsWith('/one'), { detail: 'File is gone' }, 404);
+  assert.equal(sessions.byId('toast').textContent, '');
+  assert.equal(sessions.run('timeline.sessionId'), 'two');
+});
+
 test('Review says what an agent wants to do with a card', () => {
   const node = { id: 1, vault: 'engineering', title: 'One', state: 'active' };
   const wants = (candidate, extra) => {

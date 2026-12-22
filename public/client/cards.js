@@ -15,7 +15,8 @@ async function loadCards(append = false) {
   const version = ++cardQueryVersion;
   if (mode === 'live') {
     const { show, checked, ...filters } = cardFilters;
-    const page = await api('/cards' + qs({ ...filters, ...showOptions[show], verified: checked, limit: 50, cursor: append ? cardCursor : undefined }));
+    const page = await api('/cards' + qs({ ...filters, ...showOptions[show], verified: checked, limit: 50, cursor: append ? cardCursor : undefined }))
+      .catch((error) => { if (version === cardQueryVersion) throw error; });
     if (version !== cardQueryVersion) return;
     cardItems = append ? [...cardItems, ...all(page.items)] : all(page.items);
     cardCursor = page.nextCursor;
