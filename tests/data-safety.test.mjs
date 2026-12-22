@@ -255,6 +255,10 @@ test('a restored entry points to the successor it had, not to an earlier one', (
   const fresh = openStore(t).store;
   assert.equal(importFrom(fresh, file, 'native-jsonl').edgesImported, 2, 'the earlier replacement stays in the history');
   assert.equal(successorText(fresh), 'Deploy on Tuesday');
+  const { id } = fresh.listSlips({ state: 'superseded', ctx: human }).items[0];
+  fresh.undoSlip('engineering', id, { toRev: 1, ifRev: 4 }, human);
+  fresh.undoSlip('engineering', id, { toRev: 4, ifRev: 5 }, human);
+  assert.equal(successorText(fresh), 'Deploy on Tuesday', 'and again after two more restores');
   importFrom(olderCopy, file, 'native-jsonl');
   assert.equal(successorText(olderCopy), 'Deploy on Tuesday', 'also when the store already knew the entry');
 });

@@ -418,7 +418,8 @@ function addJson(data, file, state, projects = new Map()) {
     const edge = data.edge ?? data;
     state.edges.push({
       from: edge.fromId ?? edge.from, to: edge.toId ?? edge.to, kind: edge.edgeKind ?? edge.relationType,
-      label: edge.label, validFrom: edge.validFrom, validUntil: edge.validUntil, file, vault: edge.vault,
+      label: edge.label, validFrom: edge.validFrom, validUntil: edge.validUntil, createdAt: edge.createdAt,
+      file, vault: edge.vault,
     });
     return;
   }
@@ -1055,6 +1056,7 @@ export function importExternal({
       try {
         if (dryRun !== true) store.linkSlips(from.vault, {
           fromId: from.id, toId: to.id, edgeKind: edge.kind, label: edge.label, validFrom: edge.validFrom, validUntil: edge.validUntil,
+          createdAt: edge.createdAt,
         }, ingestion);
       } catch (error) {
         if (error?.code !== 'HUMAN_APPROVAL_REQUIRED') throw error;

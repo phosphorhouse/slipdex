@@ -5346,7 +5346,7 @@ export function createSlipdexStore(opts = {}) {
     });
   }
 
-  function linkSlips(vaultName, { fromId, toId, edgeKind, label = null, validFrom = null, validUntil = null }, ctx = {}) {
+  function linkSlips(vaultName, { fromId, toId, edgeKind, label = null, validFrom = null, validUntil = null, createdAt = null }, ctx = {}) {
     assertWritable(ctx);
     const vaultMeta = requireAuthorizedVault(vaultName, { operation: 'write', ctx, allowDeferredTagCheck: true });
     const numFrom = Number(fromId);
@@ -5428,7 +5428,8 @@ export function createSlipdexStore(opts = {}) {
           validFrom != null ? Number(validFrom) : now,
           validUntil != null ? Number(validUntil) : null,
           originId,
-          now
+          // A restored link keeps its age, because the youngest one names the successor.
+          prov.sourceActor !== 'agent' && Number.isSafeInteger(createdAt) && createdAt > 0 ? createdAt : now
         );
         const inserted = db
           .prepare(
