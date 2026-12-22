@@ -32,6 +32,7 @@ import { holdImmediateTx, onlineBackup, openSqlite, withImmediateTx } from './dr
 import { classifyIngest, enforceSecretGuard, synthesizeTitle } from './classifier.mjs';
 import { auditMemoryFiles } from './audit-files.mjs';
 import { conceptMatchExpression, conceptWeight, queryConcepts, similarWords } from './search-text.mjs';
+import { validateProfileFieldValue } from './profile.mjs';
 import { inspectCompiledPackState, syncMemoryPacks, updateHooklessClientPackIndexes } from './packs.mjs';
 
 const GENERIC_AUTO_LINK_TAGS = new Set(['general', 'note', 'fact']);
@@ -210,6 +211,15 @@ function maintenanceHeads(db, { activeOnly = true } = {}) {
 function isOpenTextVault(row) {
   return row.store_kind === 'text' && row.mode === 'read-write' && row.encryption_tier === 'open' &&
     !PROTECTED_VAULTS.includes(row.name);
+}
+
+/** Where a restored entry belongs. All its versions can be read there, so one private version makes it private. */
+function classifyRestore(input, targetVault) {
+  const classify = ({ text, title, domain, tags }, skipProfileRouting) =>
+    classifyIngest({ text, title, domain, tags, targetVault, skipProfileRouting });
+  const head = classify(input, Boolean(input.skipProfileRouting));
+  if (head.action !== 'allow') return head;
+  return (input.revisions ?? []).map((entry) => classify({ ...entry, ...entry.body }, true)).find(({ action }) => action === 'redirect-vault') ?? head;
 }
 
 function positiveSlipId(id) {
@@ -1505,11 +1515,14 @@ export function createSlipdexStore(opts = {}) {
    */
   function withAtomicWrites(fn) {
     if (heldWrites) return fn();
-    const held = { vaults: new Map(), profileCandidates: [] };
+    const held = { catalog: null, newVaults: [], vaults: new Map(), profileCandidates: [] };
     heldWrites = held;
     try {
       const result = fn();
       for (const candidate of held.profileCandidates) profileStore.queueCandidate(candidate);
+      // A vault without entries does no harm, but entries without a vault would be lost.
+      held.catalog?.commit();
+      held.catalog = null;
       for (const [db, transaction] of held.vaults) {
         transaction.commit();
         held.vaults.delete(db);
@@ -1517,16 +1530,28 @@ export function createSlipdexStore(opts = {}) {
       return result;
     } catch (error) {
       for (const transaction of held.vaults.values()) transaction.rollback();
+      if (held.catalog) {
+        held.catalog.rollback();
+        for (const vaultId of held.newVaults) removeUnusedVault(vaultId);
+      }
       throw error;
     } finally {
       heldWrites = null;
     }
   }
 
+  /** Removes the files of a vault that was created in a transaction that failed. Nobody else could see it. */
+  function removeUnusedVault(vaultId) {
+    vaultRwHandles.get(vaultId)?.close();
+    vaultRwHandles.delete(vaultId);
+    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(vaultDbPath(vaultId) + suffix, { force: true });
+  }
+
   /** Suggests a personal detail. Inside `withAtomicWrites` it waits until everything else has worked. */
   function queueProfileCandidate(candidate) {
     if (typeof profileStore?.queueCandidate !== 'function') return null;
     if (!heldWrites) return profileStore.queueCandidate(candidate);
+    validateProfileFieldValue(candidate.field, candidate.proposedValue);
     heldWrites.profileCandidates.push(candidate);
     return null;
   }
@@ -1863,6 +1888,10 @@ export function createSlipdexStore(opts = {}) {
       const byId = new Map(all.map((r) => [r.vault_id, r.name]));
       const vaultId = makeVaultId(normalizedName, byId);
       const now = Date.now();
+      if (heldWrites && !fs.existsSync(vaultDbPath(vaultId))) {
+        heldWrites.catalog ??= holdImmediateTx(db);
+        heldWrites.newVaults.push(vaultId);
+      }
       withImmediateTx(db, () => {
         db.prepare(
           `INSERT INTO vaults(vault_id, name, store_kind, mode, encryption_tier, created_at, updated_at)
@@ -3075,14 +3104,7 @@ export function createSlipdexStore(opts = {}) {
     });
     const headProv = resolveOriginProvenance(ctx);
 
-    const classification = classifyIngest({
-      text: rawText,
-      title: input.title,
-      domain: input.domain,
-      tags: input.tags,
-      targetVault: requestedVault,
-      skipProfileRouting: Boolean(input.skipProfileRouting),
-    });
+    const classification = classifyRestore({ ...input, text: rawText }, requestedVault);
 
     if (classification.action === 'reject-mixed') {
       throw new SlipdexError(
@@ -3401,14 +3423,7 @@ export function createSlipdexStore(opts = {}) {
       requestedVault = slug === 'global' ? 'engineering' : `project:${slug}`;
     }
 
-    const classification = classifyIngest({
-      text: rawText,
-      title: input.title,
-      domain: input.domain,
-      tags: input.tags,
-      targetVault: requestedVault,
-      skipProfileRouting: Boolean(input.skipProfileRouting),
-    });
+    const classification = classifyRestore({ ...input, text: rawText }, requestedVault);
 
     if (classification.action === 'reject-mixed') {
       throw new SlipdexError(
@@ -7508,7 +7523,7 @@ export function createSlipdexStore(opts = {}) {
           if (check) {
             vaultChecks.push(check);
             if (!check.ok) {
-              errors.push(`Vault "${row.name}" failed health check (integrity=${check.integrity}, fkErrors=${check.foreignKeyErrors}, fts=${check.ftsRankIntegrity})`);
+              errors.push(`Vault "${check.vault}" failed health check (integrity=${check.integrity}, fkErrors=${check.foreignKeyErrors}, fts=${check.ftsRankIntegrity})`);
             }
           }
         }

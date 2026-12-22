@@ -123,8 +123,15 @@ test('an import saves everything or nothing, in every vault and in the profile',
   assert.throws(() => importExternal({ store, profileStore, sourcePath: writeRows(folder, rows), format: 'native-jsonl', ctx: importer }),
     (error) => error.code === 'TEXT_TOO_LONG' && /entry 5 of 5, and nothing was imported/.test(error.detail));
   assert.deepEqual(active(store).map(({ text }) => text), ['The entry that was there before']);
-  assert.deepEqual(active(store, 'project:shop'), []);
+  assert.equal(store.listVaults({ sessionContext: human }).some(({ name }) => name === 'project:shop'), false, 'the new vault is gone too');
   assert.deepEqual(profileStore.getHumanView(human).candidates, []);
+  const broken = [[{ text: 'Keep this' }, { text: 'My name is Alice' }, { text: 'My timezone is Mars/Phobos' }], [{ text: 'Keep this' }]];
+  for (const [index, code] of ['INVALID_PROFILE_VALUE', 'MALFORMED_IMPORT'].entries()) {
+    const sourcePath = writeRows(folder, broken[index]);
+    if (index) fs.appendFileSync(sourcePath, '{"text":"cut off');
+    assert.throws(() => importExternal({ store, profileStore, sourcePath, format: 'native-jsonl', ctx: importer }), { code });
+    assert.deepEqual([active(store).length, profileStore.getHumanView(human).candidates], [1, []], code);
+  }
 
   const report = importExternal({ store, profileStore, sourcePath: writeRows(folder, rows.slice(0, 4)), format: 'native-jsonl', ctx: importer });
   assert.deepEqual([report.imported, report.profileCandidates], [2, 2]);

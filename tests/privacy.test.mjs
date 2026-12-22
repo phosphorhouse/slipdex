@@ -77,6 +77,76 @@ test('an export goes back into the vaults it came from', (t) => {
   }
 });
 
+test('an agent cannot use a file to get into another project or around the private vaults', (t) => {
+  const { folder, store } = openStore(t);
+  const load = (rows, options = {}) => importExternal({ store, sourcePath: writeRows(folder, rows), format: 'native-jsonl', ctx: inShop, ...options });
+  for (const row of [{ vault: 'project:blog', id: 1, exportKey: 'x', text: 'Use green' }, { project: 'blog', text: 'Use green' }]) {
+    for (const dryRun of [true, false]) assert.throws(() => load([row], { dryRun }), { code: 'VAULT_ACCESS_DENIED' });
+  }
+  assert.equal(store.listVaults({ sessionContext: human }).some(({ name }) => name === 'project:blog'), false);
+  assert.equal(load([{ vault: 'project:blog', text: 'Use green buttons' }], { vault: 'project:blog' }).imported, 1, 'naming the project on purpose still works');
+
+  const note = 'Roleplay character for the weekend';
+  load([{ vault: 'project:shop', domain: 'hobby', tags: ['hobby'], text: note }, { vault: 'project:shop', text: 'The shop closes at ten' }]);
+  importExternal({ store, sourcePath: writeRows(folder, [{ id: 7, text: 'Normal weekly job', revisions: [{ rev: 1, text: note, domain: 'hobby', tags: ['hobby'] }, { rev: 2, text: 'Normal weekly job' }] }]),
+    format: 'native-jsonl', ctx: importer });
+  assert.deepEqual(vaultsWith(store).sort(), [['hobby', 'Normal weekly job'], ['hobby', note], ['project:blog', 'Use green buttons'], ['project:shop', 'The shop closes at ten']]);
+});
+
+test('an entry from a private vault stays private after an export and an import', (t) => {
+  for (const [vault, formats] of [['ops', ['native-jsonl', 'obsidian', 'mcp-memory', 'claude-memory', 'cursor', 'codex', 'opencode', 'antigravity']], ['project:shop', ['native-jsonl', 'codex']]]) {
+    const source = openStore(t);
+    source.store.ensureVault(vault, { mode: 'on-demand', encryptionTier: 'gated' }, human);
+    source.store.rememberSlip({ vault, text: 'Legacy ledger software' }, human);
+    for (const format of formats) {
+      const target = openStore(t);
+      const out = path.join(source.folder, format);
+      exportExternal({ store: source.store, targetPath: out, format, vault, ctx: human });
+      const load = (options) => importExternal({ store: target.store, sourcePath: format === 'cursor' ? path.join(out, '.cursor', 'rules') : out, format, ctx: importer, ...options });
+      assert.throws(() => load({ vault: 'engineering', ctx: inShop }), { code: 'VAULT_ACCESS_DENIED' }, format);
+      load();
+      assert.deepEqual(vaultsWith(target.store), [[vault, 'Legacy ledger software']], format);
+      assert.deepEqual(recalled(target.store, 'ledger', { project: 'shop' }), [], format);
+    }
+  }
+  const open = openStore(t);
+  open.store.rememberSlip({ vault: 'project:shop', text: 'The shop closes at ten' }, human);
+  const file = writeRows(open.folder, [{ vault: 'project:shop', gated: true, text: 'Legacy ledger software' }]);
+  assert.throws(() => importExternal({ store: open.store, sourcePath: file, format: 'native-jsonl', ctx: importer }), { code: 'VAULT_ACCESS_DENIED' });
+  assert.equal(importExternal({ store: open.store, sourcePath: file, format: 'native-jsonl', vault: 'project:shop', ctx: importer }).imported, 1, 'the owner decides');
+});
+
+test('a list of packs names the file of the right project', (t) => {
+  const { dataDir, store } = openStore(t);
+  store.rememberSlip({ vault: 'project:_shop', text: 'Private marker' }, human);
+  store.rememberSlip({ vault: 'project:shop', text: 'Public marker' }, human);
+  syncMemoryPacks({ store, dataDir, env: {} });
+  const lists = [listMemoryPackIndex({ store, ctx: inShop }), buildMemoryRadar({ store, cwd: null, project: 'shop', ctx: inShop }).packs];
+  for (const packs of lists) {
+    const texts = packs.filter(({ label }) => label === 'project:shop').map(({ filePath }) => fs.readFileSync(filePath, 'utf8'));
+    assert.equal(texts.length, 1);
+    assert.match(texts[0], /Public marker/);
+    assert.doesNotMatch(texts[0], /Private marker/);
+  }
+});
+
+test('an agent does not merge or list entries of other projects', (t) => {
+  const { folder, dataDir, store } = openStore(t);
+  for (const suffix of ['web', 'ios']) store.rememberSlip({ vault: 'project:blog', text: 'Customer ledger invoices move to the refund queue on ' + suffix }, human);
+  fs.writeFileSync(path.join(folder, 'package.json'), '{"name":"shop"}');
+  const run = (...args) => spawnSync(process.execPath, [BIN, ...args, '--json', '--data-dir', dataDir], {
+    cwd: folder, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: folder, USERPROFILE: folder },
+  }).stdout;
+  assert.equal(JSON.parse(run('compact')).archivedCount, 0);
+  assert.equal(store.listSlips({ vault: 'project:blog', ctx: human }).items.length, 2);
+  for (const command of [['vault', 'list'], ['packs', 'sync', '--dry-run'], ['doctor']]) {
+    const output = run(...command);
+    assert.ok(output.includes('{'), command.join(' '));
+    assert.doesNotMatch(output, /project:blog|Customer ledger/, command.join(' '));
+  }
+  assert.equal(store.compactVaultSlips({ vault: 'project:blog' }, inShop).archivedCount, 2, 'naming the project on purpose still works');
+});
+
 test('a vault that the owner chooses still takes the whole file', (t) => {
   const { folder, store } = openStore(t);
   const file = writeRows(folder, [{ vault: 'project:shop', text: 'The shop refunds orders through the ledger queue' }]);
