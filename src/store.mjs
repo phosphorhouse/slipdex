@@ -1882,28 +1882,28 @@ export function createSlipdexStore(opts = {}) {
     }
 
     const row = withCatalog({ readOnly: false }, (db) => {
-      const existing = db
+      const findVault = () => db
         .prepare('SELECT vault_id, name, store_kind, mode, encryption_tier, created_at, updated_at FROM vaults WHERE name = ?')
         .get(normalizedName);
+      const existing = findVault();
       if (existing) return existing;
 
-      const all = db.prepare('SELECT vault_id, name FROM vaults').all();
-      const byId = new Map(all.map((r) => [r.vault_id, r.name]));
-      const vaultId = makeVaultId(normalizedName, byId);
-      const now = Date.now();
-      if (heldWrites && !fs.existsSync(vaultDbPath(vaultId))) {
-        heldWrites.catalog ??= holdImmediateTx(db);
-        heldWrites.newVaults.push(vaultId);
-      }
-      withImmediateTx(db, () => {
+      if (heldWrites) heldWrites.catalog ??= holdImmediateTx(db);
+      return withImmediateTx(db, () => {
+        // Another process may have created the vault while this one waited for its turn.
+        const createdMeanwhile = findVault();
+        if (createdMeanwhile) return createdMeanwhile;
+        const all = db.prepare('SELECT vault_id, name FROM vaults').all();
+        const byId = new Map(all.map((r) => [r.vault_id, r.name]));
+        const vaultId = makeVaultId(normalizedName, byId);
+        const now = Date.now();
+        if (heldWrites && !fs.existsSync(vaultDbPath(vaultId))) heldWrites.newVaults.push(vaultId);
         db.prepare(
           `INSERT INTO vaults(vault_id, name, store_kind, mode, encryption_tier, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`
         ).run(vaultId, normalizedName, storeKind, mode, encryptionTier, now, now);
+        return findVault();
       });
-      return db
-        .prepare('SELECT vault_id, name, store_kind, mode, encryption_tier, created_at, updated_at FROM vaults WHERE name = ?')
-        .get(normalizedName);
     });
 
     const meta = toVaultMeta(row, { locked: row.encryption_tier !== 'open' });

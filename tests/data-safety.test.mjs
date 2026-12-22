@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SLIP_BODY_FIELDS, pickSlipFields } from '../src/contracts.mjs';
 import { exportExternal, importExternal } from '../src/interop.mjs';
 import { createLeaseManager } from '../src/leases.mjs';
@@ -139,6 +140,37 @@ test('an import saves everything or nothing, in every vault and in the profile',
   assert.equal(active(store, 'project:shop').length, 1);
   assert.equal(profileStore.getHumanView(human).candidates.length, 2);
   assert.equal(store.rememberSlip({ text: 'Writing still works afterwards' }, human).action, 'inserted');
+});
+
+test('several processes can create the same vaults at the same time', async (t) => {
+  const { dataDir, store } = openStore(t);
+  store.ensureVault('engineering');
+  const load = (name) => JSON.stringify(pathToFileURL(path.resolve(path.dirname(BIN), '..', 'src', name)).href);
+  const script = `
+    import { createSlipdexStore } from ${load('store.mjs')};
+    import { createLeaseManager } from ${load('leases.mjs')};
+    const options = { dataDir: ${JSON.stringify(dataDir)}, env: {} };
+    const store = createSlipdexStore({ ...options, leaseManager: createLeaseManager(options) });
+    store.ensureVault('engineering');
+    process.stdout.write('ready');
+    process.stdin.once('data', () => {
+      for (let i = 0; i < 25; i++) store.ensureVault('project:p' + i);
+      store.close();
+      process.exit(0);
+    });`;
+  const children = Array.from({ length: 4 }, () => {
+    const child = spawn(process.execPath, ['--input-type=module', '--no-warnings', '-e', script], { windowsHide: true });
+    child.errors = '';
+    child.stderr.on('data', (chunk) => { child.errors += chunk; });
+    child.ready = once(child.stdout, 'data');
+    child.closed = once(child, 'close');
+    return child;
+  });
+  await Promise.all(children.map(({ ready }) => ready));
+  for (const child of children) child.stdin.write('go');
+  await Promise.all(children.map(({ closed }) => closed));
+  assert.deepEqual(children.map(({ exitCode, errors }) => [exitCode, errors]), Array(4).fill([0, '']));
+  assert.equal(store.listVaults({ sessionContext: human }).filter(({ name }) => /^project:p\d+$/.test(name)).length, 25);
 });
 
 test('an old row finds its successor when one id is a number and the other is text', (t) => {
