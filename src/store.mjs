@@ -1939,9 +1939,11 @@ export function createSlipdexStore(opts = {}) {
     const rows = getAllVaultRows({ readOnly });
     const actor = sessionContext.actor || 'agent';
     const sessionId = sessionContext.sessionId;
+    const ownVaults = listOpts.onlyOwnProjects ? new Set(readableVaultNames({ ctx: sessionContext })) : null;
     const out = [];
 
     for (const row of rows) {
+      if (ownVaults && row.name.startsWith('project:') && !ownVaults.has(row.name)) continue;
       if (row.store_kind === 'sealed' || row.name === 'sealed-journal') {
         if (!includeSealed) continue;
         const unlocked = actor === 'human' && sessionContext.sealedUnlocked === true;
@@ -2099,8 +2101,9 @@ export function createSlipdexStore(opts = {}) {
 
   /**
    * The one place that decides what a caller sees without naming a vault. A person sees every text vault.
-   * An agent sees the open vaults, the vaults with a lease, and of the open project vaults only the
+   * An agent sees the open vaults, and of the open project vaults only the
    * projects it works in (`project`, or `ctx.projects`). Every list, audit and overview must ask here.
+   * An on-demand vault stays out even with a lease: an agent has to name it (`--vault`).
    * `authorizeVaults` without a name is narrower: `engineering` and the named project.
    */
   function readableVaults(ctx = {}, { project } = {}) {
@@ -6743,7 +6746,8 @@ export function createSlipdexStore(opts = {}) {
       createdIds: [], estimatedTokensSaved: 0, skippedProtected: 0,
     };
     const target = vault == null ? null : normalizeVaultName(vault);
-    const vaults = getAllVaultRows({ readOnly: true }).filter(isOpenTextVault);
+    const inScope = target ? [target] : readableVaultNames({ ctx });
+    const vaults = getAllVaultRows({ readOnly: true }).filter((row) => isOpenTextVault(row) && inScope.includes(row.name));
     if (target && !vaults.some((row) => row.name === target)) {
       throw new SlipdexError('VAULT_ACCESS_DENIED', 'Compaction requires an open read-write text vault.', { status: 403, exitCode: 1 });
     }
@@ -6755,7 +6759,6 @@ export function createSlipdexStore(opts = {}) {
     const provenance = resolveOriginProvenance(ctx);
 
     for (const row of vaults) {
-      if (target && row.name !== target) continue;
       const vaultMeta = toVaultMeta(row);
       if (!fs.existsSync(vaultDbPath(vaultMeta.vaultId))) continue;
       withVaultDb(vaultMeta, { readOnly: dryRun }, (db) => {
@@ -7445,7 +7448,9 @@ export function createSlipdexStore(opts = {}) {
     return { project: slug, cleared: true, handoffPath: absPath };
   }
 
-  function doctor() {
+  /** Checks every vault. An agent does not learn the names of other projects from it. */
+  function doctor(ctx = { actor: 'human' }) {
+    const visible = new Set(listVaults({ onlyOwnProjects: true, sessionContext: ctx }).map(({ name }) => name));
     const isBun = typeof globalThis.Bun !== 'undefined';
     const advisories = [];
     const errors = [];
@@ -7493,7 +7498,7 @@ export function createSlipdexStore(opts = {}) {
             const fks = vdb.prepare('PRAGMA foreign_key_check').all();
             const ftsRankOk = checkFtsRankIntegrity(vdb);
             return {
-              vault: row.name,
+              vault: visible.has(row.name) ? row.name : 'another project',
               integrity: ic,
               foreignKeyErrors: fks.length,
               ftsRankIntegrity: ftsRankOk,

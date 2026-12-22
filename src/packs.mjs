@@ -351,8 +351,8 @@ export function listMemoryPackIndex({
 
   const inScope = new Set(project !== null ? [`project:${project}`] : vaults ?? store.readableVaultNames({ ctx }));
   const packMap = new Map();
+  // The file names depend on all packs, so they are worked out before the packs out of scope are left out.
   for (const v of openVaults) {
-    if (!inScope.has(v.name)) continue;
     const activeSlips = listAllActiveSlipsInOpenVault(store, v.name, effectiveCtx);
     for (const slip of activeSlips) {
       const target = resolvePackTargetForSlip(v.name, slip);
@@ -376,6 +376,7 @@ export function listMemoryPackIndex({
   const safeMaxTitles = Math.max(1, Math.min(8, Math.trunc(Number(maxTitlesPerPack) || 3)));
 
   return [...packMap.values()]
+    .filter((entry) => inScope.has(entry.vaultName))
     .map((entry) => {
       const sorted = sortPackSlips(entry.slips);
       const sampleTitles = sorted

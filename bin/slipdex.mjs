@@ -1469,6 +1469,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
         const vaults = store.listVaults({
           includeSealed: actor === 'human' && Boolean(flags['include-sealed']),
           sessionContext: ctx,
+          onlyOwnProjects: !isInteractiveHumanTerminal(),
         });
         writeOut({ vaults }, asJson);
         return 0;
@@ -2273,8 +2274,9 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
             env: process.env,
           });
         }
+        const visible = new Set(store.readableVaultNames({ ctx: isInteractiveHumanTerminal() ? { ...ctx, actor: 'human' } : ctx }));
         writeOut(
-          synced,
+          { ...synced, packs: synced.packs.filter(({ label }) => !label.startsWith('project:') || visible.has(label)) },
           asJson,
           (r) =>
             r.skippedOffTheRecord
@@ -2335,7 +2337,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
     }
 
     if (command === 'doctor') {
-      const report = store.doctor();
+      const report = store.doctor(isInteractiveHumanTerminal() ? { ...ctx, actor: 'human' } : ctx);
       writeOut(report, asJson);
       return report.ok === false ? 1 : 0;
     }
