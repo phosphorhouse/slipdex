@@ -5490,6 +5490,8 @@ export function createSlipdexStore(opts = {}) {
     const searchTerms = [...new Set(searchTokens(foldTurkish(normalizeTechSymbols(trimmedRawQuery))))];
     if (queryText && searchTerms.length === 0) return [];
     const parsedConcepts = queryConcepts(searchTerms, { exactTerms: TECH_ALIASES });
+    // Without a subject nothing can be checked against an entry. Only an empty query lists entries.
+    if (trimmedRawQuery && parsedConcepts.length === 0) return [];
 
     return (
       withAuthorizedVaultRead(
@@ -5546,7 +5548,7 @@ export function createSlipdexStore(opts = {}) {
         }
 
         // Older FTS rows lack the normalized aliases. Superseded rows are never indexed.
-        const scanActive = !ftsExpr || searchTerms.some((term) => TECH_ALIASES.has(term));
+        const scanActive = searchTerms.some((term) => TECH_ALIASES.has(term));
         if (trimmedRawQuery && (scanActive || includeSuperseded)) {
           const states = [];
           if (scanActive) states.push('active');

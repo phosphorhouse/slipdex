@@ -26,9 +26,18 @@ const TURKISH_FILLERS = [
   'muyuz', 'nasil', 'ne', 'neden', 'nerede', 'nereden', 'nereye', 'neydi', 'nicin', 'niye', 'olan', 'olarak', 'sen',
   'siz', 'su', 'var', 've', 'veya', 'ya', 'yok', 'yoksa', 'gerek', 'gerekir', 'lazim', 'kullaniyoruz', 'kullaniyorduk',
   'kullanmaliyim', 'kullanalim', 'kullanayim', 'yapiyoruz', 'yapmaliyim', 'yapalim', 'yapayim', 'ediyoruz', 'etmeliyim',
-  'bugun', 'simdi', 'olsun', 'olmali', 'istiyorum', 'istiyorduk',
+  'bugun', 'simdi', 'olsun', 'olmali', 'istiyorum', 'istiyorduk', 'bunun', 'buna', 'bunlar', 'bunlari', 'sunu', 'burada', 'nedir', 'hangisini',
 ];
 export const QUERY_FILLERS = new Set([...ENGLISH_FILLERS, ...TURKISH_FILLERS]);
+// Turkish verbs that only carry the grammar of a question ("yaparız", "kullanılacak", "veriyor"), in any person or tense.
+const TURKISH_LIGHT_VERB = /^(?:yap|ed|et|ol|kullan|ver)(?:[iu]l[iu]r$|[ae]r$|[aeu]r[iu]z$|[iu]r$|[iu]r[iu][mz]$|(?:[iu]l)?(?:m?[iu]yor|acag|eceg|acak|ecek|mali|meli|sak|sek|abil|ebil))/;
+// Real words that name no subject. They count next to other words, but a question made only of them has no answer.
+const VAGUE_WORDS = new Set([
+  'work', 'one', 'thing', 'something', 'everything', 'way', 'happen', 'next', 'help', 'tell', 'know', 'think', 'mean', 'look', 'see', 'say',
+  'going', 'try', 'time', 'now', 'first', 'last', 'best', 'better', 'good', 'right', 'ok', 'okay', 'sure', 'other', 'else', 'same', 'possible',
+  'zaman', 'sey', 'seyi', 'seyler', 'sebep', 'yardim', 'sonra', 'once', 'dogru', 'iyi', 'baska', 'ayni', 'tamam', 'mumkun', 'yer',
+  'calis', 'calisir', 'secmeliyim', 'secmeliyiz', 'secelim', 'oldu', 'olmus', 'anlat', 'soyle',
+]);
 const TURKISH_CUES = new Set(TURKISH_FILLERS.filter((word) => word.length > 2 && !['ben', 'var', 'sen'].includes(word)));
 
 /**
@@ -216,6 +225,10 @@ function wordForms(word) {
   return new Set([word, ...englishStems(word), ...turkishStems(word)]);
 }
 
+function isFiller(word) {
+  return QUERY_FILLERS.has(word) || TURKISH_LIGHT_VERB.test(word);
+}
+
 function phraseAt(tokens, start) {
   return GLOSSARY_PHRASES.find(({ words }) =>
     start + words.length <= tokens.length && words.every((word, offset) => {
@@ -232,7 +245,7 @@ function phraseAt(tokens, start) {
  * @typedef {{ word: string, terms: Array<{ term: string, weight: number, exact?: boolean }>, code: boolean }} QueryConcept
  * @param {string[]} tokens folded query words, in order
  * @param {{ exactTerms?: Set<string> }} [options] terms such as `cpp` that must never match as a prefix
- * @returns {QueryConcept[]}
+ * @returns {QueryConcept[]} empty when the question names no subject
  */
 export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
   const looksTurkish = tokens.some((token) => TURKISH_CUES.has(token) || /(?:iyor|uyor|mali|meli)/.test(token));
@@ -241,7 +254,7 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
   for (let i = 0; i < tokens.length; i += 1) {
     const phrase = phraseAt(tokens, i);
     const word = tokens[i];
-    if (!phrase && (QUERY_FILLERS.has(word) || seen.has(word))) continue;
+    if (!phrase && (isFiller(word) || seen.has(word))) continue;
     seen.add(word);
     const weights = new Map();
     const add = (term, weight, exact = false) => {
@@ -254,7 +267,7 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
       add(phrase.words.join(' '), 0.95);
       for (const other of phrase.group) add(other, 0.8);
       // The literal words still count, but one of them alone is weak evidence for the phrase.
-      for (const part of span) if (!QUERY_FILLERS.has(part)) add(part, 0.6);
+      for (const part of span) if (!isFiller(part)) add(part, 0.6);
       concepts.push({ word: span.join(' '), terms: [...weights.values()], code: false });
       i += phrase.words.length - 1;
       continue;
@@ -274,6 +287,8 @@ export function queryConcepts(tokens, { exactTerms = new Set() } = {}) {
     }
     concepts.push({ word, terms: [...weights.values()], code });
   }
+  // "How does it work" asks about nothing in particular. A single word is a keyword and not a question.
+  if (tokens.length > 1 && concepts.every(({ word }) => [...wordForms(word)].some((form) => VAGUE_WORDS.has(form)))) return [];
   return concepts;
 }
 

@@ -11,6 +11,7 @@ import { syncMemoryPacks } from '../src/packs.mjs';
 import { buildMemoryRadar } from '../src/radar.mjs';
 import { createSlipdexStore } from '../src/store.mjs';
 import { blindCases } from './fixtures/recall-blind-cases.mjs';
+import { subjectlessQuestions } from './fixtures/recall-everyday-cases.mjs';
 import { cases, measureRecall, seedRecallFixture } from './fixtures/recall-cases.mjs';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin');
@@ -55,6 +56,21 @@ test('recall finds the right entry for loosely worded English and Turkish questi
   assert.ok(blind.turkishTop3 >= 21, `blind Turkish questions: ${blind.turkishTop3}/24 in the first three`);
   assert.equal(authored.leaks + blind.leaks, 0, 'replaced, archived and expired entries must stay out');
   assert.equal(blind.unclaimed, blind.unanswerable, 'a coincidental word must be marked as a partial match');
+});
+
+test('a question without a subject finds nothing, an empty query still lists entries', (t) => {
+  const { store } = openStore(t);
+  seedRecallFixture(store);
+  const cpp = store.rememberSlip({ vault: 'engineering', kind: 'preference', domain: 'native', text: 'Compile C++ with warnings as errors.' }, human).slip;
+  for (const q of subjectlessQuestions) {
+    assert.deepEqual(store.recallSlips(q, { noTouch: true }).hits.map((hit) => hit.text), [], q);
+  }
+  assert.equal(store.recallSlips('', { noTouch: true }).hits.length, 8);
+  assert.deepEqual(store.recallSlips('c++', { noTouch: true }).hits.map((hit) => [hit.id, hit.match]), [[cpp.id, 'full']]);
+  // One word is a keyword, also when it would say nothing inside a question. "Veriler" (data) only looks like "verir" (gives).
+  assert.equal(store.recallSlips('work', { noTouch: true }).hits[0].match, 'full');
+  store.rememberSlip({ vault: 'engineering', kind: 'fact', domain: 'privacy', text: 'Kişisel veriler Frankfurt bölgesinde tutulur.' }, human);
+  assert.match(store.recallSlips('veriler nerede', { noTouch: true }).hits[0].text, /Frankfurt/);
 });
 
 test('recall marks one shared word as partial and hides it next to a real match', (t) => {
