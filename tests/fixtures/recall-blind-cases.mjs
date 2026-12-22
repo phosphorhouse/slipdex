@@ -1,4 +1,4 @@
-/** Questions written by someone who had only seen the stored entries, not the search code or the other cases. */
+/** Questions written by someone who had only seen the stored entries, not the search code or the other cases. Four of them have been used for tuning since then. */
 export const blindCases = [
   { q: 'why are my joins slow, are fk columns indexed', expect: 'pg-fk' },
   { q: 'how do we page through big lists', expect: 'keyset' },

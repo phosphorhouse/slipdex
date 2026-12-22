@@ -12,7 +12,7 @@ import { buildMemoryRadar } from '../src/radar.mjs';
 import { queryConcepts } from '../src/search-text.mjs';
 import { createSlipdexStore } from '../src/store.mjs';
 import { blindCases } from './fixtures/recall-blind-cases.mjs';
-import { subjectlessQuestions } from './fixtures/recall-everyday-cases.mjs';
+import { everydayCases, subjectlessQuestions } from './fixtures/recall-everyday-cases.mjs';
 import { cases, measureRecall, seedRecallFixture } from './fixtures/recall-cases.mjs';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin');
@@ -50,12 +50,14 @@ test('recall finds the right entry for loosely worded English and Turkish questi
   const ids = seedRecallFixture(store);
   const authored = measureRecall(store, ids, cases);
   const blind = measureRecall(store, ids, blindCases);
+  const everyday = measureRecall(store, ids, everydayCases);
   // The base version of 0.5.0 answered 28 of 48 and 26 of 48 at the first place, and returned 15 stale entries.
   assert.ok(authored.top1 >= 46, `authored questions: ${authored.top1}/48 first\n${JSON.stringify(authored.misses, null, 1)}`);
   assert.ok(blind.top1 >= 40, `blind questions: ${blind.top1}/48 first`);
   assert.ok(blind.top3 >= 43, `blind questions: ${blind.top3}/48 in the first three`);
   assert.ok(blind.turkishTop3 >= 21, `blind Turkish questions: ${blind.turkishTop3}/24 in the first three`);
-  assert.equal(authored.leaks + blind.leaks, 0, 'replaced, archived and expired entries must stay out');
+  assert.ok(everyday.top1 >= 10, `everyday questions: ${everyday.top1}/12 first`);
+  assert.equal(authored.leaks + blind.leaks + everyday.leaks, 0, 'replaced, archived and expired entries must stay out');
   assert.equal(blind.unclaimed, blind.unanswerable, 'a coincidental word must be marked as a partial match');
 });
 
@@ -101,6 +103,20 @@ test('recall understands short Turkish plurals, passive verbs and everyday words
   ]) {
     const [first] = store.recallSlips(q, { noTouch: true }).hits;
     assert.deepEqual([first?.id, first?.match], [ids.get(key), 'full'], q);
+  }
+});
+
+test('recall connects retries and duplicates with idempotent handling', (t) => {
+  const { store } = openStore(t);
+  const ids = seedRecallFixture(store);
+  const [first] = store.recallSlips('avoid double charging when the client retries', { noTouch: true }).hits;
+  assert.deepEqual([first.id, first.match], [ids.get('idempotency'), 'full']);
+  // The same link in another memory, with other words and in both languages.
+  const handlers = store.rememberSlip({ vault: 'project:events', kind: 'pattern', domain: 'queues', text: 'Queue handlers are idempotent: the event number is stored before any work starts.' }, human).slip;
+  store.rememberSlip({ vault: 'project:events', kind: 'fact', domain: 'partners', text: 'The partner sends every event with a signature header.' }, human);
+  store.rememberSlip({ vault: 'project:events', kind: 'fact', domain: 'calendar', text: 'Conference tickets are sold in June.' }, human);
+  for (const q of ['what if the same message arrives twice', 'can we retry safely', 'aynı mesaj iki kez gelirse ne olur', 'bir işi tekrar denemek güvenli mi']) {
+    assert.equal(store.recallSlips(q, { vault: 'project:events', noTouch: true }).hits[0]?.id, handlers.id, q);
   }
 });
 

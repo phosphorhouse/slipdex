@@ -1,6 +1,6 @@
 /**
  * Everyday questions about the entries of `recall-cases.mjs`, written before the ranking changes that
- * they check, by someone who knew the search code. Nothing was tuned on them.
+ * they check, by someone who knew the search code. Nothing was tuned on `everydayCases`.
  */
 export const everydayCases = [
   { q: 'where do we keep api keys', expect: 'env-secrets' },
@@ -23,7 +23,7 @@ export const everydayCases = [
   { lang: 'tr', q: 'yazıcıya nasıl bağlanıyorum', expect: null },
 ];
 
-/** Questions without a subject. No entry can be the answer, so recall must not name one. */
+/** Questions without a subject. No entry can be the answer, so recall must not name one. The word lists were tuned on these. */
 export const subjectlessQuestions = [
   'what should we use', 'why', 'how does it work', 'what do we do here', 'which one', 'what is this', 'how do I do that', 'and then what',
   'can you help me with this', 'what happens next', 'is it ok', 'tell me more',
