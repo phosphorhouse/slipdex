@@ -391,9 +391,7 @@ function sessionSlipCounts(store, callerCtx) {
   const counts = new Map();
   if (!store) return counts;
   const ctx = callerCtx ?? { actor: 'agent', sessionId: 'session-explorer', harness: 'cli' };
-  const vaults = store.listVaults?.({ includeSealed: false, sessionContext: ctx }) ?? [{ name: 'engineering' }];
-  for (const { name, mode, locked } of vaults) {
-    if (name === 'sealed-journal' || name === 'personal-profile' || mode === 'write-only' || locked) continue;
+  for (const name of store.readableVaultNames({ ctx })) {
     let cursor = 0;
     do {
       const page = store.listSlips({ vault: name, cursor, ctx });
@@ -418,9 +416,7 @@ function slipsByTurn(store, sessionId, callerCtx) {
   const byTurn = new Map();
   if (!store) return byTurn;
   const ctx = callerCtx ?? { actor: 'agent', sessionId: 'session-explorer', harness: 'cli' };
-  const vaults = store.listVaults?.({ includeSealed: false, sessionContext: ctx }) ?? [{ name: 'engineering' }];
-  for (const { name, mode, locked } of vaults) {
-    if (name === 'sealed-journal' || name === 'personal-profile' || mode === 'write-only' || locked) continue;
+  for (const name of store.readableVaultNames({ ctx })) {
     let cursor = 0;
     do {
       const page = store.listSlips({ vault: name, cursor, ctx });

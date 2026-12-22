@@ -5,8 +5,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   HOBBY_FILTER_TOKENS, STORE_FORMAT, VALID_ADAPTERS, VALID_EDGE_KINDS, VALID_KINDS, VALID_PROFILE_FIELDS,
   SlipdexError, computeSlipHash, findSecretFingerprints, foldTurkish, normalizeFiles, normalizeTags,
-  normalizeVaultName, redactSecrets, resolveConfinedWorkspaceFile, slugifyProject,
+  normalizeVaultName, pickSlipFields, redactSecrets, resolveConfinedWorkspaceFile, slugifyProject,
 } from './contracts.mjs';
+import { classifyIngest } from './classifier.mjs';
+import { validateProfileFieldValue } from './profile.mjs';
 import { discoverSessions } from './sessions.mjs';
 
 const startFence = '<!-- slipdex:start -->';
@@ -342,6 +344,12 @@ function markdownEntries(raw, format) {
   });
 }
 
+/** A point in time from a file: milliseconds or a date. */
+function timeValue(value) {
+  if (value == null || value === '') return null;
+  return Number.isFinite(Number(value)) ? Number(value) : Date.parse(value) || null;
+}
+
 function makeCandidate(raw, file) {
   if (typeof raw === 'string') raw = { text: raw };
   if (!object(raw)) return null;
@@ -369,13 +377,14 @@ function makeCandidate(raw, file) {
         ? value.exportScope.trim()
         : null,
     acceptedAncestry: Array.isArray(value.acceptedAncestry) ? value.acceptedAncestry : [],
-    sourceVault: typeof value.vault === 'string' ? value.vault : null,
+    sourceVault: [value.vault, value.slipdexVault].find((name) => typeof name === 'string' && name.trim()) ?? null,
     file, title: value.title ?? value.name, text: text.trim(),
     state: ['active', 'superseded', 'archived'].includes(value.state) ? value.state : supersededBy == null ? 'active' : 'superseded',
     kind: VALID_KINDS.includes(kind) ? kind : (kind === 'prefer' ? 'preference' : 'fact'),
     domain: typeof value.domain === 'string' ? value.domain.trim().toLowerCase() || 'general' : 'general',
     project: value.project ?? value.projectName, fix: value.fix, rationale: value.rationale, alternatives: value.alternatives,
-    confidence: value.confidence, pinned: immutable || [true, 1, 'true'].includes(value.pinned ?? value.alwaysApply ?? value.always_apply),
+    confidence: value.confidence, tentative: [true, 1, 'true'].includes(value.tentative), expiresAt: timeValue(value.expiresAt ?? value.expires_at),
+    pinned: immutable || [true, 1, 'true'].includes(value.pinned ?? value.alwaysApply ?? value.always_apply),
     humanVerified: immutable || [true, 1, 'true'].includes(value.humanVerified ?? value.human_verified),
     legacyLocked: [true, 1, 'true'].includes(value.legacyLocked ?? value.legacy_locked),
     createdAt: value.createdAt ?? value.created_at,
@@ -555,14 +564,8 @@ function readSource(source, format) {
 }
 
 function itemInput(item, vault, allowSecret, extra = {}) {
-  const {
-    title, text, kind, domain, project, fix, rationale, alternatives, tags, files,
-    pinned, humanVerified, legacyLocked, state, confidence,
-  } = item;
-  return {
-    title, text, kind, domain, project, vault, fix, rationale, alternatives, tags, files,
-    pinned, humanVerified, legacyLocked, state, confidence, allowSecret, ...extra,
-  };
+  const { title, project, humanVerified, legacyLocked, state } = item;
+  return { ...pickSlipFields(item), title, project, vault, humanVerified, legacyLocked, state, allowSecret, ...extra };
 }
 
 function guardSecrets(items) {
@@ -580,11 +583,11 @@ function guardSecrets(items) {
   }
 }
 
-function listSlips(store, vault, ctx, state = 'active') {
+function listSlips(store, vault, ctx, state = 'active', includeExpired = true) {
   const items = [];
   let cursor = 0;
   do {
-    const page = store.listSlips({ vault, state, cursor, limit: 100, ctx });
+    const page = store.listSlips({ vault, state, includeExpired, cursor, limit: 100, ctx });
     items.push(...page.items);
     if (page.nextCursor === cursor) break;
     cursor = page.nextCursor;
@@ -692,11 +695,24 @@ function computeCandidateImportKey(item, vault, history, recordIndex = 0) {
   );
 }
 
-/** Keep an older `brain` row with its repository when the caller did not choose a vault. */
-function vaultForItem(item, vault) {
-  if (vault !== 'engineering' || item.sourceVault || typeof item.project !== 'string' || !item.project.trim()) return vault;
+/**
+ * Where an entry belongs when the caller did not choose a vault: back in the vault or project that the file
+ * names for it. Private content without a vault goes to `engineering` here, because the classifier moves it on
+ * to the private vault from there. In a project vault every agent of that project would read it.
+ */
+function vaultForItem(item, chosenVault) {
+  if (chosenVault) return chosenVault;
+  if (item.sourceVault) {
+    const vault = normalizeVaultName(item.sourceVault);
+    if (['sealed-journal', 'personal-profile'].includes(vault)) {
+      throw new SlipdexError('VAULT_ACCESS_DENIED', `The file names the protected vault "${vault}"`, { status: 403, exitCode: 2 });
+    }
+    return vault;
+  }
+  if (typeof item.project !== 'string' || !item.project.trim()) return 'engineering';
   const slug = slugifyProject(item.project);
-  return slug === 'global' ? vault : `project:${slug}`;
+  const { action } = classifyIngest({ ...item, targetVault: 'engineering', skipProfileRouting: true });
+  return slug === 'global' || action === 'redirect-vault' ? 'engineering' : `project:${slug}`;
 }
 
 function rememberCandidate(store, item, vault, allowSecret, ctx, recordIndex = 0) {
@@ -726,7 +742,7 @@ function previewText(value) {
 }
 
 export function importExternal({
-  store, profileStore, sourcePath, format, vault = 'engineering', dryRun = false, allowSecret = false, ctx = {},
+  store, profileStore, sourcePath, format, vault, dryRun = false, allowSecret = false, ctx = {},
 }) {
   if (dryRun !== true && ctx?.offTheRecord) {
     throw new SlipdexError('OFF_THE_RECORD_ACTIVE', 'Writes are blocked while off-the-record is active', {
@@ -735,7 +751,7 @@ export function importExternal({
     });
   }
   const source = validate(format, sourcePath ?? (format === 'codex' ? path.join(os.homedir(), '.codex', 'memories') : undefined));
-  vault = normalizeVaultName(vault);
+  const chosenVault = vault ? normalizeVaultName(vault) : null;
   const { items, edges, warnings, root } = readSource(source, format);
   if (allowSecret !== true) guardSecrets(items);
   const report = { format, dryRun, imported: 0, deduplicated: 0, profileCandidates: 0, edgesImported: 0, warnings, preview: [] };
@@ -759,24 +775,30 @@ export function importExternal({
     }
     return active.get(name);
   };
-  const run = () => {
+  /** Says which entry stopped the import. Nothing of the file is saved then. */
+  const forEachItem = (visit) => {
     for (const [index, item] of items.entries()) {
+      try {
+        visit(item, index);
+      } catch (error) {
+        if (!(error instanceof SlipdexError)) throw error;
+        const { status, exitCode, errors, hint } = error;
+        throw new SlipdexError(error.code, `${error.detail.replace(/[.]$/, '')}. This is entry ${index + 1} of ${items.length}, and nothing was imported.`, { status, exitCode, errors, hint });
+      }
+    }
+  };
+  const run = () => {
+    const details = [];
+    forEachItem((item, index) => {
       if (item.field) {
         if (dryRun === true || profileStore?.queueCandidate) {
-          if (dryRun !== true) profileStore.queueCandidate({
-            field: item.field,
-            proposedValue: item.proposedValue,
-            sourceSessionId: ctx.sessionId,
-            sourceHarness: format,
-            offTheRecord: Boolean(ctx.offTheRecord),
-            sessionId: ctx.sessionId,
-          });
+          details.push({ field: item.field, proposedValue: validateProfileFieldValue(item.field, item.proposedValue) });
           report.profileCandidates++;
           report.preview.push({ field: item.field, action: 'profile-candidate' });
         } else warnings.push('Skipped a profile field because no profile store is available.');
-        continue;
+        return;
       }
-      const itemVault = item.legacyRow && format === 'native-jsonl' ? vaultForItem(item, vault) : vault;
+      const itemVault = vaultForItem(item, chosenVault);
       const routing = routePreview(item, itemVault);
       const entry = { title: previewText(item.title), text: previewText(item.text), vault: routing.vault };
       const history = extractCandidateHistory(item);
@@ -814,7 +836,7 @@ export function importExternal({
         if (previewRes.action === 'profile-candidate') {
           report.profileCandidates++;
           report.preview.push({ vault: routedVault, action: 'profile-candidate' });
-          continue;
+          return;
         }
         const nextRevFps = previewRes.incomingRevFps || [`fp-${index}`];
         const nextHistoryFp = createHash('sha256').update(JSON.stringify(nextRevFps), 'utf8').digest('hex').slice(0, 24);
@@ -868,7 +890,7 @@ export function importExternal({
             proposedItems.set(item, null);
             resolved.set(item, { vault: routedVault, id: prior.id });
             report.preview.push({ ...entry, vault: routedVault, action: 'proposed' });
-            continue;
+            return;
           }
           if (prevIsPrefixOfNext && nextRevFps.length > ffSliceStart) {
             prior.revFps = [...prior.revFps, ...nextRevFps.slice(ffSliceStart)];
@@ -882,7 +904,7 @@ export function importExternal({
           report.deduplicated++;
           resolved.set(item, { vault: routedVault, id: prior.id });
           report.preview.push({ ...entry, vault: routedVault, action: 'dedup-hit' });
-          continue;
+          return;
         }
         const previewId = previewRes.slip?.id ?? `preview-${index}`;
         seenDryNativeKeys.set(dryMapKey, {
@@ -900,7 +922,7 @@ export function importExternal({
         }
         resolved.set(item, { vault: routedVault, id: previewId });
         report.preview.push({ ...entry, vault: routedVault, action: previewRes.action });
-        continue;
+        return;
       }
 
       const hashes = dryRun === true && !routing.profile ? hashesFor(routing.vault) : null;
@@ -908,7 +930,7 @@ export function importExternal({
         report.deduplicated++;
         resolved.set(item, { vault: routing.vault, id: hashes.get(hash) });
         report.preview.push({ ...entry, action: 'dedup-hit' });
-        continue;
+        return;
       }
       const result = dryRun === true
         ? { action: routing.profile ? 'profile-candidate' : 'inserted', vault: routing.vault, slip: { id: `preview-${index}`, state: item.state || 'active' } }
@@ -917,7 +939,7 @@ export function importExternal({
       if (result.action === 'profile-candidate') {
         report.profileCandidates++;
         report.preview.push({ vault: routedVault, action: result.action });
-        continue;
+        return;
       }
       if (result.action === 'inserted') report.imported++;
       if (result.action === 'dedup-hit') report.deduplicated++;
@@ -932,9 +954,11 @@ export function importExternal({
         resolved.set(item, { vault: routedVault, id: result.slip.id });
       }
       report.preview.push({ ...entry, vault: routedVault, action: result.action });
-    }
+    });
     for (const item of items) {
-      const successor = item.legacyRow && item.supersededBy != null ? items.find((other) => other.legacyRow && other.id === item.supersededBy) : null;
+      // One file may write the same id as a number and as text.
+      const successor = item.legacyRow && item.supersededBy != null
+        ? items.find((other) => other.legacyRow && other.file === item.file && other.id != null && String(other.id) === String(item.supersededBy)) : null;
       if (successor) edges.push({ from: successor, to: item, kind: 'supersedes' });
     }
     const importedEdges = new Set();
@@ -976,9 +1000,18 @@ export function importExternal({
         fromId: from.id, toId: to.id, edgeKind: edge.kind, label: edge.label, validFrom: edge.validFrom, validUntil: edge.validUntil,
       }, ingestion);
       report.edgesImported++;
-    }  };
+    }
+    if (dryRun !== true) {
+      for (const { field, proposedValue } of details) {
+        profileStore.queueCandidate({
+          field, proposedValue, sourceSessionId: ctx.sessionId, sourceHarness: format,
+          offTheRecord: Boolean(ctx.offTheRecord), sessionId: ctx.sessionId,
+        });
+      }
+    }
+  };
   if (dryRun === true) run();
-  else store.withDeferredPackSync(run, ingestion);
+  else store.withDeferredPackSync(() => store.withAtomicWrites(run), ingestion);
 
   return report;
 }
@@ -1027,6 +1060,19 @@ function atomicWrite(file, content) {
 
 function frontmatter(fields) {
   return `---\n${Object.entries(fields).map(([key, value]) => `${key}: ${JSON.stringify(value ?? '')}`).join('\n')}\n---\n`;
+}
+
+/**
+ * What a note or a rule file cannot show as text but must not lose: the vault that an import puts it back
+ * into, and the limits of a trial.
+ */
+function portableDetails(slip, vault) {
+  return {
+    vault, confidence: slip.confidence,
+    ...(slip.alternatives ? { alternatives: slip.alternatives } : {}),
+    ...(slip.tentative ? { tentative: true } : {}),
+    ...(slip.expiresAt ? { expiresAt: slip.expiresAt } : {}),
+  };
 }
 
 function body(slip) {
@@ -1117,7 +1163,7 @@ function obsidianFiles(slips, edges, vault, profile) {
     const note = names.get(String(id));
     const outgoing = links.get(String(id)) ?? [];
     files.set(`${note}.md`, frontmatter({
-      id, title, kind, domain, vault, rev: slip.rev ?? slip.headRev ?? 1, tags: tags ?? [], files: sources ?? [],
+      id, title, kind, domain, ...portableDetails(slip, vault), rev: slip.rev ?? slip.headRev ?? 1, tags: tags ?? [], files: sources ?? [],
       pinned: Boolean(pinned), source_harness: slip.origin?.sourceHarness ?? slip.sourceHarness ?? '',
     }) + '\n' + body(slip) + (outgoing.length ? `\n\n## Links\n${[...new Set(outgoing)].join('\n')}` : '') + '\n');
     if (!groups.has(domain)) groups.set(domain, []);
@@ -1190,7 +1236,7 @@ function claudeNotes(slips, vault, profile, indexName) {
     const title = oneLine(slip.title) || 'Memory';
     files.set(name, frontmatter({
       name: title, description: title, type, kind: slip.kind, domain: slip.domain,
-      tags: slip.tags, files: slip.files, pinned: slip.pinned,
+      tags: slip.tags, files: slip.files, pinned: slip.pinned, ...portableDetails(slip, vault),
     }) + '\n' + body(slip) + '\n');
     links.push(`- [${title.replace(/[\[\]]/g, '')}](${name})`);
   }
@@ -1219,7 +1265,7 @@ function cursorRules(slips, vault, profile, filename) {
     const sharedBlock = profile ? `\n\n## Shared profile\n\n${JSON.stringify(profile)}` : '';
     files.set(filename, frontmatter({
       description: oneLine(slip.title), globs: normalizeFiles(slip.files), alwaysApply: Boolean(slip.pinned),
-      kind: slip.kind, domain: slip.domain, tags: slip.tags, slipdexManaged: true, slipdexVault: vault,
+      kind: slip.kind, domain: slip.domain, tags: slip.tags, ...portableDetails(slip, vault), slipdexManaged: true, slipdexVault: vault,
     }) + '\n' + body(slip) + sharedBlock + '\n');
     return files;
   }
@@ -1227,7 +1273,7 @@ function cursorRules(slips, vault, profile, filename) {
   for (const slip of slips) {
     files.set(`${directory}${slipName(slip, vault)}.mdc`, frontmatter({
       description: oneLine(slip.title), globs: normalizeFiles(slip.files), alwaysApply: Boolean(slip.pinned),
-      kind: slip.kind, domain: slip.domain, tags: slip.tags, slipdexManaged: true, slipdexVault: vault,
+      kind: slip.kind, domain: slip.domain, tags: slip.tags, ...portableDetails(slip, vault), slipdexManaged: true, slipdexVault: vault,
     }) + '\n' + body(slip) + '\n');
   }
   if (profile) files.set(`${directory}slipdex-shared-profile.mdc`, frontmatter({ description: 'Shared profile', alwaysApply: true, slipdexManaged: true }) + '\n' + JSON.stringify(profile) + '\n');
@@ -1237,7 +1283,10 @@ function cursorRules(slips, vault, profile, filename) {
 function mcpGraph(slips, edges, vault, profile, filename) {
   const entities = slips.map((slip) => ({
     type: 'entity', name: slipName(slip, vault), entityType: slip.kind, observations: [slip.text],
-    slipdex: { title: slip.title, domain: slip.domain, fix: slip.fix, rationale: slip.rationale, files: slip.files, tags: slip.tags, pinned: slip.pinned },
+    slipdex: {
+      title: slip.title, domain: slip.domain, fix: slip.fix, rationale: slip.rationale, files: slip.files, tags: slip.tags, pinned: slip.pinned,
+      ...portableDetails(slip, vault),
+    },
   }));
   const names = new Map(slips.map((slip, index) => [String(slip.id), entities[index].name]));
   const relations = edges.map(({ fromId, toId, edgeKind, label }) => ({
@@ -1314,9 +1363,11 @@ export function exportExternal({
   const effectiveVault = vault === 'engineering' && projectVault && availableVaults.some((entry) => entry.name === projectVault && entry.mode !== 'write-only')
     ? projectVault : vault;
   const states = format === 'native-jsonl' ? ['active', 'superseded', 'archived'] : ['active'];
+  // Agents read these files as rules, so a trial that has ended must not be in them. The other formats are copies of the memory.
+  const readByAgents = ['codex', 'opencode', 'antigravity', 'cursor', 'claude-memory'].includes(format);
   const unique = new Map();
   for (const state of states) {
-    for (const slip of listSlips(store, effectiveVault, ctx, state)) {
+    for (const slip of listSlips(store, effectiveVault, ctx, state, !readByAgents)) {
       if (scope === null || effectiveVault === projectVault || !slip.project || slip.project === 'global' || slip.project === scope) {
         unique.set(slip.id, slip);
       }

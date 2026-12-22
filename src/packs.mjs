@@ -322,8 +322,10 @@ function atomicWriteConfinedFile(realParentDir, fileName, content, mode = 0o600)
 /**
  * Read-only index of open-vault memory packs sorted by active count descending (zero disk writes).
  */
+/** With `project` only that project's pack; otherwise the packs of every vault in `vaults`, or of what the caller sees. */
 export function listMemoryPackIndex({
   store,
+  vaults = null,
   maxPacks = 14,
   maxTitlesPerPack = 3,
   project = null,
@@ -347,9 +349,10 @@ export function listMemoryPackIndex({
     return [];
   }
 
+  const inScope = new Set(project !== null ? [`project:${project}`] : vaults ?? store.readableVaultNames({ ctx }));
   const packMap = new Map();
   for (const v of openVaults) {
-    if (project !== null && v.name !== `project:${project}`) continue;
+    if (!inScope.has(v.name)) continue;
     const activeSlips = listAllActiveSlipsInOpenVault(store, v.name, effectiveCtx);
     for (const slip of activeSlips) {
       const target = resolvePackTargetForSlip(v.name, slip);
@@ -673,9 +676,13 @@ function renderHooklessPacksBlock(packs, packsDir, sharedIdentity = null) {
       lines.push(`- \`${escapeManagedMarkers(stripDashesAndCollapse(p.label, 48))}\`: \`${toForwardSlash(p.filePath)}\``);
     }
   }
+  lines.push('- The current project: `slipdex packs list` inside its folder');
   lines.push(PACKS_END_MARKER);
   return redactValueDeep(lines.join('\n'));
 }
+
+/** These files are loaded in every project, so they must not say what another project works on. */
+const isProjectPack = (pack) => String(pack?.vaultName || '').startsWith('project:');
 
 /**
  * Upsert a compact `<!-- slipdex:packs:start --> ... <!-- slipdex:packs:end -->` index block
@@ -730,7 +737,7 @@ export function updateHooklessClientPackIndexes({
   ].filter((t) => !allowedClientSet || allowedClientSet.has(t.client));
 
   const runIndexPublish = (catDb) => {
-    let filteredPacks = Array.isArray(packs) ? packs : [];
+    let filteredPacks = (Array.isArray(packs) ? packs : []).filter((pack) => !isProjectPack(pack));
     if (catDb) {
       const latestOpenSet = new Set(
         catDb

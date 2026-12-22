@@ -149,7 +149,7 @@ const COMMAND_ALLOWED_FLAGS = {
   forget: ['vault', 'if-rev'],
   archive: ['vault', 'if-rev'],
   supersede: [
-    'vault', 'title', 'text', 'kind', 'domain', 'fix', 'rationale',
+    'vault', 'if-rev', 'title', 'text', 'kind', 'domain', 'fix', 'rationale',
     'alternatives', 'tags', 'tag', 'files', 'file', 'confidence', 'pinned',
     'allow-secret', 'stdin', 'input-json', 'tentative', 'no-tentative', 'ttl',
   ],
@@ -1048,12 +1048,15 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
   const offTheRecord =
     launchFlagOtr ||
     Boolean(leaseManager.isOffTheRecord(process.env, { ...flags, sessionId: prov.sourceSessionId }));
+  const { detectWorkspaceProject } = await import('../src/radar.mjs');
   const ctx = {
     actor: prov.sourceActor,
     sessionId: prov.sourceSessionId,
     harness: prov.sourceHarness,
     turn: prov.sourceTurn,
     offTheRecord,
+    // What an agent sees without naming a vault depends on the project it works in.
+    projects: [flags.project ? String(flags.project) : detectWorkspaceProject().projectSlug].filter(Boolean),
   };
 
   async function resolveWriteInput(positionalText) {
@@ -1318,8 +1321,12 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
         return 2;
       }
       const input = await resolveWriteInput(cmdArgs.slice(1).join(' ').trim());
+      // Lists that nobody named come over from the old entry.
+      for (const field of ['tags', 'files']) if (input[field].length === 0) input[field] = undefined;
+      // A replacement that does not say "tentative" settles a trial, and with it the end date.
+      if (input.tentative === undefined && input.ttl === undefined && input.expiresAt === undefined) input.tentative = false;
       const vault = normalizeVaultName(input.vault || 'engineering');
-      const res = store.supersedeSlip(vault, oldId, input, ctx);
+      const res = store.supersedeSlip(vault, oldId, { ...input, ifRev: flags['if-rev'] !== undefined ? Number(flags['if-rev']) : undefined }, ctx);
       writeOut(res, asJson);
       return 0;
     }
@@ -2029,7 +2036,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
         profileStore,
         sourcePath,
         format,
-        vault: normalizeVaultName(flags.vault || 'engineering'),
+        vault: flags.vault ? String(flags.vault) : undefined,
         dryRun: Boolean(flags['dry-run']),
         allowSecret: Boolean(flags['allow-secret']),
         ctx: isInteractiveHumanTerminal() ? { ...ctx, actor: 'import' } : ctx,

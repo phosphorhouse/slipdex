@@ -20,6 +20,7 @@ import {
   normalizeFiles,
   normalizeTags,
   normalizeVaultName,
+  pickSlipFields,
   readSlipdexConfig,
   resolveDataPaths,
   writeSlipdexConfig,
@@ -503,6 +504,9 @@ function buildStaticDatasetSnapshot({ store, profileStore, sealedStore, customSe
     .filter((v) => v.storeKind === 'text' && v.encryptionTier === 'open' && v.mode === 'read-write')
     .map((v) => v.name);
 
+  const projects = openVaultNames.filter((name) => name.startsWith('project:')).map((name) => name.slice('project:'.length));
+  // The owner exports every open vault, not the view from inside one project.
+  const everyProjectCtx = { ...publicCtx, projects };
   const detailsByKey = {};
 
   const slipsByVault = Object.fromEntries(openVaultNames.map((vName) => {
@@ -567,14 +571,13 @@ function buildStaticDatasetSnapshot({ store, profileStore, sealedStore, customSe
   };
 
   // The start-up summary per project, without the clock line and the folder path, which describe the computer that made the export.
-  const projects = openVaultNames.filter((name) => name.startsWith('project:')).map((name) => name.slice('project:'.length));
   const startSummaries = Object.fromEntries(['', ...projects].map((project) => {
     const summary = buildMemoryRadar({ store, profileStore: isSyntheticDemo ? profileStore : null, cwd: null, project: project || 'global', ctx: publicCtx });
     const markdown = [store.paths.dataRoot, store.paths.dataRoot.replaceAll('\\', '/')].reduce((text, folder) => text.replaceAll(folder, '~/.slipdex'), summary.markdown.replace(/^Local time: .*\n/m, ''));
     return [project, { markdown, estimatedTokens: summary.estimatedTokens }];
   }));
   const safeDoctor = sanitizeStaticDoctor(store.doctor());
-  const publicStats = store.getStats({ ctx: publicCtx });
+  const publicStats = store.getStats({ ctx: everyProjectCtx });
   const { configPath: _localConfigPath, ...settings } = readSlipdexConfig({ dataDir: store.paths.dataRoot });
   const discoveredSources = isSyntheticDemo ? buildSyntheticDiscoveredSources(sessions.length) : [];
 
@@ -595,14 +598,14 @@ function buildStaticDatasetSnapshot({ store, profileStore, sealedStore, customSe
     leases: [],
     doctor: safeDoctor,
     graph,
-    proposals: store.listProposals({ status: 'pending', ctx: publicCtx }),
+    proposals: store.listProposals({ status: 'pending', ctx: everyProjectCtx }),
     slipsByVault,
     detailsByKey,
     sessions,
     sessionTimelines,
     hygiene: {
-      audit: store.runAudit({ ctx: publicCtx }),
-      stale: store.runAuditStale({ ctx: publicCtx }),
+      audit: store.runAudit({ ctx: everyProjectCtx }),
+      stale: store.runAuditStale({ ctx: everyProjectCtx }),
       stats: publicStats,
       doctor: safeDoctor,
     },
@@ -1808,9 +1811,16 @@ export async function startStudioServer({
 
         if (method === 'POST' && subAction === 'supersede') {
           const body = validateSchema(await readJsonBody(req, pathname), {
-            allowed: ['title', 'text', 'kind', 'domain', 'fix', 'rationale', 'tags', 'files', 'tentative', 'ttl', 'actor'],
+            allowed: [
+              'title', 'text', 'kind', 'domain', 'fix', 'rationale', 'alternatives', 'tags', 'files', 'pinned', 'tentative', 'ttl',
+              'humanVerified', 'ifRev', 'actor',
+            ],
             required: ['text'],
             rules: {
+              alternatives: (v) => (typeof v === 'string' && v.length <= 8000 ? null : 'Invalid alternatives'),
+              pinned: (v) => (typeof v === 'boolean' ? null : 'pinned must be boolean'),
+              humanVerified: (v) => (typeof v === 'boolean' ? null : 'humanVerified must be boolean'),
+              ifRev: (v) => (Number.isInteger(v) && v >= 1 ? null : 'ifRev must be integer >= 1'),
               text: (v) => (typeof v === 'string' && v.trim().length >= 3 && v.length <= 8000 ? null : 'Invalid text'),
               tentative: (v) => (typeof v === 'boolean' ? null : 'tentative must be boolean'),
               ttl: (v) => (typeof v === 'string' && v.length <= 24 ? null : 'ttl must be a short duration string like 7d'),
@@ -1819,16 +1829,7 @@ export async function startStudioServer({
           });
           const ctx = makeCtx(body.actor);
           const result = store.supersedeSlip(vault, id, {
-            title: body.title,
-            text: body.text,
-            kind: body.kind,
-            domain: body.domain,
-            fix: body.fix,
-            rationale: body.rationale,
-            tags: normalizeTags(body.tags),
-            files: normalizeFiles(body.files),
-            tentative: body.tentative,
-            ttl: body.ttl,
+            ...pickSlipFields(body), title: body.title, ttl: body.ttl, humanVerified: body.humanVerified, ifRev: body.ifRev,
           }, ctx);
           sendJson(res, 200, result);
           return;
@@ -2154,7 +2155,7 @@ export async function startStudioServer({
           profileStore,
           sourcePath: resolveFormPath(body.sourcePath, demo && store.paths.dataRoot),
           format: body.format,
-          vault: normalizeVaultName(body.vault || 'engineering'),
+          vault: body.vault || undefined,
           dryRun: Boolean(body.dryRun),
           allowSecret: Boolean(body.allowSecret),
           ctx: {

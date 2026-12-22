@@ -87,6 +87,19 @@ export const HOBBY_FILTER_TOKENS = Object.freeze([
   'waifu-card',
 ]);
 
+/**
+ * Everything that makes up the content of an entry. Every copy, import, export, replacement and comparison
+ * takes the fields from this list, so that a field cannot get lost in one of them.
+ */
+export const SLIP_BODY_FIELDS = Object.freeze([
+  'kind', 'domain', 'text', 'fix', 'rationale', 'alternatives', 'tags', 'files', 'confidence', 'pinned', 'tentative', 'expiresAt',
+]);
+
+/** The content fields that `source` names. A field that is missing stays missing, so that the caller can keep or fill it. */
+export function pickSlipFields(source) {
+  return Object.fromEntries(SLIP_BODY_FIELDS.filter((field) => source?.[field] !== undefined).map((field) => [field, source[field]]));
+}
+
 export class SlipdexError extends Error {
   /**
    * @param {string} code

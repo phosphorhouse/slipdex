@@ -21,13 +21,14 @@ import {
   normalizeTags,
   normalizeVaultName,
   parseSlipTtlMs,
+  pickSlipFields,
   readSlipdexConfig,
   redactSecrets,
   resolveConfinedWorkspaceFile,
   resolveDataPaths,
   slugifyProject,
 } from './contracts.mjs';
-import { onlineBackup, openSqlite, withImmediateTx } from './driver.mjs';
+import { holdImmediateTx, onlineBackup, openSqlite, withImmediateTx } from './driver.mjs';
 import { classifyIngest, enforceSecretGuard, synthesizeTitle } from './classifier.mjs';
 import { auditMemoryFiles } from './audit-files.mjs';
 import { conceptMatchExpression, conceptWeight, queryConcepts, similarWords } from './search-text.mjs';
@@ -93,6 +94,14 @@ function settledPairs(db) {
     )
     .all(BOTH_RIGHT_LABEL);
   return new Set(rows.map((row) => pairKey(Number(row.from_id), Number(row.to_id))));
+}
+
+/** The entry that replaced this one. The link stays when a replaced entry is active for a while. */
+function successorFromLinks(db, memoryId) {
+  const row = db
+    .prepare("SELECT from_id FROM memory_edges WHERE to_id = ? AND edge_kind = 'supersedes' AND invalidated_at IS NULL ORDER BY created_at DESC, from_id DESC LIMIT 1")
+    .get(memoryId);
+  return row ? Number(row.from_id) : null;
 }
 
 function pairKey(a, b) {
@@ -162,6 +171,10 @@ function positiveSlipId(id) {
 
 function assertConfinedHandoffOutPath(rawOut, allowedRoots) {
   const absOut = path.resolve(String(rawOut));
+  // The file is replaced without a question, so it must not be a database, the saved handoff itself or code.
+  if (!/\.(?:md|markdown|txt)$/i.test(absOut)) {
+    throw new SlipdexError('UNSAFE_OUT_PATH', 'Unsafe --out: the handoff text goes into a .md or .txt file.', { status: 422, exitCode: 2 });
+  }
   const escapes = (relative) => relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
 
   const confinedRoot = allowedRoots.map(root => path.resolve(root)).find((root) => {
@@ -1085,10 +1098,11 @@ function summarizeCompactCluster(cluster, keepHead) {
     text: compactField(head.map((item) => item.body.text), 1000),
     fix: compactField(sources.map((item) => item.body.fix), 300),
     rationale: compactField(sources.map((item) => item.body.rationale), 180),
+    alternatives: compactField(sources.map((item) => item.body.alternatives), 180),
     confidence: sources.reduce((lowest, item) => Math.min(lowest, item.body.confidence ?? 0.9), 1),
   });
   const title = synthesizeTitle(body.text, `Compacted: ${head[0].row.title}`);
-  let remaining = 1800 - title.length - body.text.length - body.fix.length - body.rationale.length;
+  let remaining = 1800 - title.length - body.text.length - body.fix.length - body.rationale.length - body.alternatives.length;
   for (const [field, normalize] of [['files', normalizeFiles], ['tags', normalizeTags]]) {
     for (const value of normalize(sources.flatMap((item) => item.body[field] ?? []))) {
       if (value.length + 1 > remaining) continue;
@@ -1271,6 +1285,7 @@ export function createSlipdexStore(opts = {}) {
 
   let catalogRw = null;
   const vaultRwHandles = new Map();
+  let heldWrites = null;
   const packSyncScope = new AsyncLocalStorage();
 
   function isOffTheRecordActive(ctx = {}) {
@@ -1420,12 +1435,47 @@ export function createSlipdexStore(opts = {}) {
     const handle = getVaultDb(vaultMeta, { readOnly });
     if (!handle) return null;
     try {
+      if (heldWrites && !handle.ephemeral && !heldWrites.vaults.has(handle.db)) {
+        heldWrites.vaults.set(handle.db, holdImmediateTx(handle.db));
+      }
       return fn(handle.db);
     } finally {
       if (handle.ephemeral) {
         handle.db.close();
       }
     }
+  }
+
+  /**
+   * Runs `fn` so that its writes to all vaults are kept together or not at all. The commits of several
+   * database files are separate, so only a crash between two commits could still split them.
+   */
+  function withAtomicWrites(fn) {
+    if (heldWrites) return fn();
+    const held = { vaults: new Map(), profileCandidates: [] };
+    heldWrites = held;
+    try {
+      const result = fn();
+      for (const candidate of held.profileCandidates) profileStore.queueCandidate(candidate);
+      for (const [db, transaction] of held.vaults) {
+        transaction.commit();
+        held.vaults.delete(db);
+      }
+      return result;
+    } catch (error) {
+      for (const transaction of held.vaults.values()) transaction.rollback();
+      throw error;
+    } finally {
+      heldWrites = null;
+    }
+  }
+
+  /** Suggests a personal detail. Inside `withAtomicWrites` it waits until everything else has worked. */
+  function queueProfileCandidate(candidate) {
+    if (typeof profileStore?.queueCandidate !== 'function') return null;
+    if (!heldWrites) return profileStore.queueCandidate(candidate);
+    heldWrites.profileCandidates.push(candidate);
+    return null;
   }
 
   function countSessionRevisions(sessionId, ctx = {}) {
@@ -1661,7 +1711,8 @@ export function createSlipdexStore(opts = {}) {
     fn
   ) {
     return withVaultDb(vaultMeta, { readOnly }, (db) => {
-      db.exec('BEGIN DEFERRED;');
+      const ownTransaction = !(db._txDepth > 0);
+      if (ownTransaction) db.exec('BEGIN DEFERRED;');
       try {
         db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
         const latestRow = getVaultRowByName(vaultMeta.name, { readOnly: true });
@@ -1687,7 +1738,7 @@ export function createSlipdexStore(opts = {}) {
         const effectiveMeta = toVaultMeta(latestRow, { locked: false, filterTags: recheck.filterTags });
         return fn(db, effectiveMeta);
       } finally {
-        rollbackReadTransaction(db);
+        if (ownTransaction) rollbackReadTransaction(db);
       }
     });
   }
@@ -2004,16 +2055,21 @@ export function createSlipdexStore(opts = {}) {
   }
 
   /**
-   * Every text vault the caller may read without naming it: all of them for a person, the open ones and
-   * the ones with a lease for an agent. `authorizeVaults` without a name means only `engineering`.
+   * The one place that decides what a caller sees without naming a vault. A person sees every text vault.
+   * An agent sees the open vaults, the vaults with a lease, and of the open project vaults only the
+   * projects it works in (`project`, or `ctx.projects`). Every list, audit and overview must ask here.
+   * `authorizeVaults` without a name is narrower: `engineering` and the named project.
    */
-  function readableVaults(ctx = {}) {
+  function readableVaults(ctx = {}, { project } = {}) {
     const actor = ctx.actor || 'agent';
+    const ownProjects = new Set([project, ...(ctx.projects ?? [])].filter(Boolean).map((name) => `project:${slugifyProject(name)}`));
     const otr = isOffTheRecordActive(ctx);
     if (otr && !fs.existsSync(paths.catalogPath)) return [];
     const readOnly = otr || (!catalogRw && fs.existsSync(paths.catalogPath));
     const vaults = [];
     for (const row of getAllVaultRows({ readOnly })) {
+      const needsNoLease = row.encryption_tier === 'open' && row.mode === 'read-write';
+      if (actor === 'agent' && needsNoLease && row.name.startsWith('project:') && !ownProjects.has(row.name)) continue;
       const access = checkVaultLease(row, {
         explicitVault: actor === 'human',
         operation: 'read',
@@ -2023,6 +2079,10 @@ export function createSlipdexStore(opts = {}) {
       if (access.allowed) vaults.push(toVaultMeta(row, { locked: false, filterTags: access.filterTags }));
     }
     return vaults;
+  }
+
+  function readableVaultNames({ project, ctx = {} } = {}) {
+    return readableVaults(ctx, { project }).map((meta) => meta.name);
   }
 
   function requireAuthorizedVault(
@@ -2152,17 +2212,14 @@ export function createSlipdexStore(opts = {}) {
     }
 
     if (classification.action === 'route-profile-candidate') {
-      let queued = null;
-      if (profileStore && typeof profileStore.queueCandidate === 'function') {
-        queued = profileStore.queueCandidate({
-          field: classification.candidate.field,
-          proposedValue: classification.candidate.proposedValue,
-          sourceSessionId: prov.sourceSessionId,
-          sourceHarness: prov.sourceHarness,
-          offTheRecord: isOffTheRecordActive(ctx),
-          sessionId: authProv.sourceSessionId,
-        });
-      }
+      const queued = queueProfileCandidate({
+        field: classification.candidate.field,
+        proposedValue: classification.candidate.proposedValue,
+        sourceSessionId: prov.sourceSessionId,
+        sourceHarness: prov.sourceHarness,
+        offTheRecord: isOffTheRecordActive(ctx),
+        sessionId: authProv.sourceSessionId,
+      });
       return {
         action: 'profile-candidate',
         vault: 'personal-profile',
@@ -3311,17 +3368,14 @@ export function createSlipdexStore(opts = {}) {
     }
 
     if (classification.action === 'route-profile-candidate') {
-      let queued = null;
-      if (profileStore && typeof profileStore.queueCandidate === 'function') {
-        queued = profileStore.queueCandidate({
-          field: classification.candidate.field,
-          proposedValue: classification.candidate.proposedValue,
-          sourceSessionId: headProv.sourceSessionId,
-          sourceHarness: headProv.sourceHarness,
-          offTheRecord: isOffTheRecordActive(ctx),
-          sessionId: authProv.sourceSessionId,
-        });
-      }
+      const queued = queueProfileCandidate({
+        field: classification.candidate.field,
+        proposedValue: classification.candidate.proposedValue,
+        sourceSessionId: headProv.sourceSessionId,
+        sourceHarness: headProv.sourceHarness,
+        offTheRecord: isOffTheRecordActive(ctx),
+        sessionId: authProv.sourceSessionId,
+      });
       return {
         action: 'profile-candidate',
         vault: 'personal-profile',
@@ -4451,29 +4505,8 @@ export function createSlipdexStore(opts = {}) {
           'SLIP_NOT_FOUND',
           `Slip #${numOldId} not found in vault "${vaultMeta.name}"`
         );
-        const replacementConfidence =
-          newInput.confidence !== undefined
-            ? newInput.confidence
-            : newInput.tentative === true
-              ? undefined
-              : oldBody.tentative && oldBody.confidence === 0.6
-                ? 0.9
-                : oldBody.confidence;
-        const replacementBody = buildBodySnapshot({
-          kind: newInput.kind ?? oldBody.kind,
-          domain: newInput.domain ?? oldBody.domain,
-          text: newInput.text,
-          fix: newInput.fix ?? '',
-          rationale: newInput.rationale ?? '',
-          alternatives: newInput.alternatives ?? '',
-          tags: newInput.tags ?? oldBody.tags,
-          files: newInput.files ?? oldBody.files,
-          confidence: replacementConfidence,
-          pinned: newInput.pinned ?? oldBody.pinned,
-          tentative: Boolean(newInput.tentative),
-          ttl: newInput.ttl,
-          expiresAt: newInput.expiresAt,
-        });
+        // What the caller does not name stays as it was. Only the title and the check by a person are not taken over.
+        const replacementBody = buildBodySnapshot({ ...pickSlipFields(newInput), ttl: newInput.ttl }, oldBody);
         const winningFilterTags = authorizeMutationTagSets(
           vaultMeta,
           ctx,
@@ -4790,17 +4823,10 @@ export function createSlipdexStore(opts = {}) {
           now
         );
 
-        const nextSupersededBy = targetRev.state === 'active' ? null : undefined;
-        const upd =
-          nextSupersededBy === null
-            ? db
-                .prepare(
-                  'UPDATE memories SET head_rev = ?, active_hash = ?, superseded_by = NULL, updated_at = ? WHERE id = ? AND head_rev = ?'
-                )
-                .run(nextRev, nextHash, now, numId, Number(cur.head_rev))
-            : db
-                .prepare('UPDATE memories SET head_rev = ?, active_hash = ?, updated_at = ? WHERE id = ? AND head_rev = ?')
-                .run(nextRev, nextHash, now, numId, Number(cur.head_rev));
+        const successorId = targetRev.state === 'superseded' ? successorFromLinks(db, numId) : null;
+        const upd = db
+          .prepare('UPDATE memories SET head_rev = ?, active_hash = ?, superseded_by = ?, updated_at = ? WHERE id = ? AND head_rev = ?')
+          .run(nextRev, nextHash, successorId, now, numId, Number(cur.head_rev));
 
         if (upd.changes !== 1) {
           throw new SlipdexError('REV_CONFLICT', `Concurrent revision change detected on slip #${numId}`, {
@@ -4823,12 +4849,12 @@ export function createSlipdexStore(opts = {}) {
     return txRes;
   }
 
-  function listProposals({ vault, status = 'pending', ctx = {} } = {}) {
+  function listProposals({ vault, project, status = 'pending', ctx = {} } = {}) {
     const actor = ctx.actor || 'agent';
     const otr = isOffTheRecordActive(ctx);
     const vaults = vault
       ? [requireAuthorizedVault(vault, { operation: 'read', ctx })]
-      : readableVaults(ctx);
+      : readableVaults(ctx, { project });
 
     const out = [];
     for (const v of vaults) {
@@ -5183,8 +5209,8 @@ export function createSlipdexStore(opts = {}) {
                   et,
                   ek,
                   de.label ? String(de.label).slice(0, 120) : null,
-                  de.validFrom != null ? Number(de.validFrom) : now,
-                  de.validUntil != null ? Number(de.validUntil) : null,
+                  de.valid_from != null ? Number(de.valid_from) : now,
+                  de.valid_until != null ? Number(de.valid_until) : null,
                   originId,
                   now
                 );
@@ -6077,7 +6103,7 @@ export function createSlipdexStore(opts = {}) {
     return { nodes, edges, clusters, highlightedIds };
   }
 
-  function getStats({ vault, ctx = {} } = {}) {
+  function getStats({ vault, project, ctx = {} } = {}) {
     const otr = isOffTheRecordActive(ctx);
     const actor = ctx.actor || 'agent';
 
@@ -6092,20 +6118,7 @@ export function createSlipdexStore(opts = {}) {
         offTheRecord: otr,
       });
     } else {
-      const readOnly = otr || (!catalogRw && fs.existsSync(paths.catalogPath));
-      if (!otr || fs.existsSync(paths.catalogPath)) {
-        const rows = getAllVaultRows({ readOnly });
-        for (const row of rows) {
-          if (row.store_kind !== 'text') continue;
-          const access = checkVaultLease(row, {
-            explicitVault: actor === 'human',
-            operation: 'read',
-            actor,
-            sessionId: ctx.sessionId,
-          });
-          if (access.allowed) vaults.push(toVaultMeta(row, { locked: false, filterTags: access.filterTags }));
-        }
-      }
+      vaults = readableVaults(ctx, { project });
     }
 
     const vaultStats = [];
@@ -6360,7 +6373,7 @@ export function createSlipdexStore(opts = {}) {
     };
   }
 
-  function runAudit({ target, vault, workspaceRoot, strict = false, ctx = {} } = {}) {
+  function runAudit({ target, vault, project, workspaceRoot, strict = false, ctx = {} } = {}) {
     if (target) return auditMemoryFiles(target, { strict });
     const otr = isOffTheRecordActive(ctx);
     const actor = ctx.actor || 'agent';
@@ -6387,7 +6400,7 @@ export function createSlipdexStore(opts = {}) {
           sessionId: ctx.sessionId,
           offTheRecord: otr,
         })
-      : readableVaults(ctx);
+      : readableVaults(ctx, { project });
 
     for (const v of vaults) {
       const readOnly = otr || !vaultRwHandles.has(v.vaultId);
@@ -7126,7 +7139,7 @@ export function createSlipdexStore(opts = {}) {
     };
   }
 
-  function runAuditStale({ vault, domain, staleDays = 90, ctx = {} } = {}) {
+  function runAuditStale({ vault, project, domain, staleDays = 90, ctx = {} } = {}) {
     const otr = isOffTheRecordActive(ctx);
     const actor = ctx.actor || 'agent';
     const filterDomain = domain ? normalizeDomain(domain) : null;
@@ -7143,7 +7156,7 @@ export function createSlipdexStore(opts = {}) {
           sessionId: ctx.sessionId,
           offTheRecord: otr,
         })
-      : readableVaults(ctx);
+      : readableVaults(ctx, { project });
 
     const contradictionCandidates = [];
     const codeGateCandidates = [];
@@ -7309,25 +7322,24 @@ export function createSlipdexStore(opts = {}) {
     };
     record.markdown = renderHandoffMarkdown(record);
 
-    const tmpPath = `${absPath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
-    fs.writeFileSync(tmpPath, JSON.stringify(record, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmpPath, absPath);
-
-    if (outPath) {
-      fs.mkdirSync(path.dirname(outPath), { recursive: true });
-      assertConfinedHandoffOutPath(outPath, allowedOutRoots);
-      const tmpOut = path.join(path.dirname(outPath), `.slipdex-handoff-${crypto.randomUUID()}.tmp`);
-      const fd = fs.openSync(tmpOut, 'wx', 0o600);
-      try {
-        try {
-          fs.writeFileSync(fd, record.markdown, 'utf8');
-        } finally {
-          fs.closeSync(fd);
-        }
-        fs.renameSync(tmpOut, outPath);
-      } finally {
-        fs.rmSync(tmpOut, { force: true });
+    const prepare = (target, content) => {
+      const temporary = path.join(path.dirname(target), `.slipdex-handoff-${crypto.randomUUID()}.tmp`);
+      fs.writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      return temporary;
+    };
+    const temporaryFiles = [];
+    try {
+      // The saved handoff is replaced last: until everything else has worked, the earlier one stays.
+      if (outPath) {
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        assertConfinedHandoffOutPath(outPath, allowedOutRoots);
+        temporaryFiles.push(prepare(outPath, record.markdown));
       }
+      temporaryFiles.push(prepare(absPath, JSON.stringify(record, null, 2) + '\n'));
+      if (outPath) fs.renameSync(temporaryFiles[0], outPath);
+      fs.renameSync(temporaryFiles.at(-1), absPath);
+    } finally {
+      for (const file of temporaryFiles) fs.rmSync(file, { force: true });
     }
 
     return {
@@ -7471,11 +7483,13 @@ export function createSlipdexStore(opts = {}) {
   const storeApi = {
     paths,
     listVaults,
+    readableVaultNames,
     ensureVault,
     setVaultPolicy,
     authorizeVaults,
     countSessionRevisions,
     withDeferredPackSync,
+    withAtomicWrites,
     resyncAllOpenPacks,
     compactVaultSlips,
     applyPoolmuxBoardBatch,

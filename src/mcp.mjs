@@ -9,6 +9,7 @@ import {
   VERSION, VALID_KINDS, SlipdexError, detectProvenance, findSecretFingerprints,
   normalizeVaultName, readSlipdexConfig, redactValueDeep,
 } from './contracts.mjs';
+import { detectWorkspaceProject } from './radar.mjs';
 import { compileForkCapsule } from './sessions.mjs';
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -272,7 +273,10 @@ export async function runMcpStdioServer({
   const runtime = {
     store, profileStore, leaseManager, customSessionDirs,
     forcedOffTheRecord: Boolean(offTheRecord),
-    provenance: { actor: 'agent', sessionId: source.sourceSessionId, harness: source.sourceHarness },
+    provenance: {
+      actor: 'agent', sessionId: source.sourceSessionId, harness: source.sourceHarness,
+      projects: [detectWorkspaceProject().projectSlug].filter(Boolean),
+    },
   };
   let pending = Buffer.alloc(0);
   async function drain(eof) {

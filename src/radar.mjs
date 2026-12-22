@@ -339,7 +339,7 @@ function formatElapsedAgo(nowMs, targetMs) {
   return `${days}d ago`;
 }
 
-function findRecentOpenPulse({ store, taxonomy, handoff, projectSlug, nowMs, ctx }) {
+function findRecentOpenPulse({ store, taxonomy, handoff, projectSlug, visibleVaults, nowMs, ctx }) {
   let best = null;
 
   if (handoff?.goal) {
@@ -362,6 +362,7 @@ function findRecentOpenPulse({ store, taxonomy, handoff, projectSlug, nowMs, ctx
       .filter(
         (v) =>
           v &&
+          visibleVaults.includes(v.name) &&
           !v.locked &&
           v.mode === 'read-write' &&
           v.encryptionTier === 'open' &&
@@ -436,6 +437,8 @@ export function buildMemoryRadar({
   compact = false,
   ctx = {},
 } = {}) {
+  // Whoever asks, this is the text for an agent that works in this one project.
+  ctx = { ...ctx, actor: 'agent', projects: [] };
   const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.now();
   const defaultSystemTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const resolvedTimeZone = resolveSafeTimeZone(timeZone || defaultSystemTz);
@@ -475,6 +478,8 @@ export function buildMemoryRadar({
         topTags: [],
       };
 
+  // An agent in this project may see these vaults, and nothing of other projects.
+  const visibleVaults = hasCatalog ? store.readableVaultNames({ project: projectSlug, ctx }) : [];
   const projectVault = projectSlug && taxonomy.vaults.some((v) => v.name === `project:${projectSlug}`)
     ? `project:${projectSlug}`
     : null;
@@ -542,12 +547,14 @@ export function buildMemoryRadar({
         taxonomy,
         handoff,
         projectSlug,
+        visibleVaults,
         nowMs,
         ctx,
       });
 
   const packs = listMemoryPackIndex({
     store,
+    vaults: visibleVaults,
     maxPacks,
     maxTitlesPerPack: compact ? 1 : 3,
     firstVault: projectVault,

@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { SLIP_BODY_FIELDS, pickSlipFields } from '../src/contracts.mjs';
+import { exportExternal, importExternal } from '../src/interop.mjs';
+import { createLeaseManager } from '../src/leases.mjs';
+import { createProfileStore } from '../src/profile.mjs';
+import { createSlipdexStore } from '../src/store.mjs';
+
+const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'slipdex.mjs');
+const human = { actor: 'human', sessionId: 'data-safety', harness: 'cli' };
+const importer = { actor: 'import', sessionId: 'data-safety', harness: 'cli' };
+const agent = { actor: 'agent', sessionId: 'data-safety', harness: 'codex' };
+const DAY = 86_400_000;
+
+function openStore(t) {
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'slipdex-data-')));
+  const dataDir = path.join(folder, 'data');
+  const leaseManager = createLeaseManager({ dataDir, env: {} });
+  const profileStore = createProfileStore({ dataDir, env: {}, leaseManager });
+  const store = createSlipdexStore({ dataDir, env: {}, leaseManager, profileStore });
+  t.after(() => {
+    store.close();
+    profileStore.close();
+    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+  return { folder, dataDir, store, profileStore };
+}
+
+const fullEntry = () => ({
+  kind: 'decision', domain: 'payments', text: 'Try the ledger queue for refunds this week', fix: 'Restart the queue worker', rationale: 'The old path loses events',
+  alternatives: 'A nightly batch job', tags: ['queue'], files: ['src/ledger.mjs'], confidence: 0.6, pinned: true, tentative: true, expiresAt: Date.now() + 7 * DAY,
+});
+const writeRows = (folder, rows) => {
+  const file = path.join(folder, 'rows.jsonl');
+  fs.writeFileSync(file, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  return file;
+};
+const active = (store, vault = 'engineering') => store.listSlips({ vault, ctx: human }).items;
+
+test('no copy of an entry loses a field: export and import, correction, restore and replacement', (t) => {
+  const { folder, store } = openStore(t);
+  const entry = fullEntry();
+  assert.deepEqual(Object.keys(entry).sort(), [...SLIP_BODY_FIELDS].sort(), 'this test must fill every field');
+  const first = store.rememberSlip({ ...entry, vault: 'engineering' }, human).slip;
+  assert.deepEqual(pickSlipFields(first), entry);
+
+  store.editSlip('engineering', first.id, { ifRev: 1, title: 'Refund trial' }, human);
+  assert.deepEqual(pickSlipFields(store.getSlip('engineering', first.id, human).slip), entry);
+  for (const format of ['native-jsonl', 'obsidian', 'mcp-memory', 'claude-memory', 'cursor']) {
+    const target = openStore(t);
+    const out = path.join(folder, format);
+    exportExternal({ store, targetPath: out, format, ctx: human });
+    const sourcePath = format === 'cursor' ? path.join(out, '.cursor', 'rules') : out;
+    importExternal({ store: target.store, sourcePath, format, ctx: importer });
+    assert.deepEqual(active(target.store).map(pickSlipFields), [entry], format);
+  }
+  store.undoSlip('engineering', first.id, { toRev: 1, ifRev: 2 }, human);
+  assert.deepEqual(pickSlipFields(store.getSlip('engineering', first.id, human).slip), entry);
+
+  const text = 'Use the ledger queue for refunds of every size';
+  const replaced = store.supersedeSlip('engineering', first.id, { text }, human).newSlip;
+  assert.deepEqual(pickSlipFields(replaced), { ...entry, text });
+  assert.equal(replaced.humanVerified, false, 'nobody checked the new text yet');
+  const settled = store.supersedeSlip('engineering', replaced.id, { text: `${text} from now on`, tentative: false, ttl: 'none', fix: '' }, human).newSlip;
+  assert.deepEqual([settled.tentative, settled.expiresAt, settled.fix, settled.alternatives], [false, null, '', entry.alternatives]);
+});
+
+test('an expired trial with several versions stays expired after a restore', (t) => {
+  const { folder, store } = openStore(t);
+  const trial = store.rememberSlip({ text: 'Try the violet theme on the start page', tentative: true, expiresAt: 1000 }, human).slip;
+  store.editSlip('engineering', trial.id, { ifRev: 1, rationale: 'Marketing asked for it' }, human);
+  const file = path.join(folder, 'copy.jsonl');
+  exportExternal({ store, targetPath: file, format: 'native-jsonl', ctx: human });
+  const target = openStore(t).store;
+  importExternal({ store: target, sourcePath: file, format: 'native-jsonl', ctx: importer });
+  const [restored] = active(target);
+  assert.deepEqual([restored.headRev, restored.tentative, restored.expiresAt], [2, true, 1000]);
+  assert.deepEqual(target.recallSlips('violet theme', { ctx: agent }).hits, []);
+});
+
+test('rule files that agents read do not contain an expired trial', (t) => {
+  const { folder, store } = openStore(t);
+  store.rememberSlip({ text: 'Try the violet theme on the start page', expiresAt: 1000 }, human);
+  store.rememberSlip({ text: 'Use the green theme on the start page' }, human);
+  const file = path.join(folder, 'AGENTS.md');
+  exportExternal({ store, targetPath: file, format: 'codex', ctx: human });
+  assert.match(fs.readFileSync(file, 'utf8'), /green theme/);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /violet theme/);
+});
+
+test('the command line keeps tags and files of a replaced entry, and a plain replacement settles a trial', (t) => {
+  const { folder, dataDir, store } = openStore(t);
+  const first = store.rememberSlip({ ...fullEntry(), vault: 'engineering', pinned: false }, human).slip;
+  const { stdout, stderr } = spawnSync(process.execPath, ['--no-warnings', BIN, 'supersede', String(first.id), 'Use the ledger queue for all refunds', '--data-dir', dataDir, '--json'], {
+    cwd: folder, encoding: 'utf8', env: { ...process.env, HOME: folder, USERPROFILE: folder },
+  });
+  const { newSlip } = JSON.parse(stdout || stderr);
+  assert.deepEqual([newSlip.tags, newSlip.files, newSlip.alternatives], [['queue'], ['src/ledger.mjs'], 'A nightly batch job']);
+  assert.deepEqual([newSlip.tentative, newSlip.expiresAt], [false, null]);
+});
+
+test('an import saves everything or nothing, in every vault and in the profile', (t) => {
+  const { folder, store, profileStore } = openStore(t);
+  store.rememberSlip({ text: 'The entry that was there before' }, human);
+  const rows = [
+    { text: 'The first row is fine' },
+    { project: 'shop', text: 'The second row goes into another vault' },
+    { field: 'languages', value: ['en'] },
+    { text: 'My name is Sample Person.' },
+    { text: 'x'.repeat(16_001) },
+  ];
+  assert.throws(() => importExternal({ store, profileStore, sourcePath: writeRows(folder, rows), format: 'native-jsonl', ctx: importer }),
+    (error) => error.code === 'TEXT_TOO_LONG' && /entry 5 of 5, and nothing was imported/.test(error.detail));
+  assert.deepEqual(active(store).map(({ text }) => text), ['The entry that was there before']);
+  assert.deepEqual(active(store, 'project:shop'), []);
+  assert.deepEqual(profileStore.getHumanView(human).candidates, []);
+
+  const report = importExternal({ store, profileStore, sourcePath: writeRows(folder, rows.slice(0, 4)), format: 'native-jsonl', ctx: importer });
+  assert.deepEqual([report.imported, report.profileCandidates], [2, 2]);
+  assert.equal(active(store).length, 2);
+  assert.equal(active(store, 'project:shop').length, 1);
+  assert.equal(profileStore.getHumanView(human).candidates.length, 2);
+  assert.equal(store.rememberSlip({ text: 'Writing still works afterwards' }, human).action, 'inserted');
+});
+
+test('an old row finds its successor when one id is a number and the other is text', (t) => {
+  const { folder, store } = openStore(t);
+  const report = importExternal({
+    store, sourcePath: writeRows(folder, [{ id: 1, text: 'Deploy on Friday', supersededBy: '2' }, { id: 2, text: 'Deploy on Monday' }]), format: 'native-jsonl', ctx: importer,
+  });
+  assert.equal(report.edgesImported, 1);
+  const [old] = store.listSlips({ state: 'superseded', ctx: human }).items;
+  assert.equal(store.getSlip('engineering', old.supersededBy, human).slip.text, 'Deploy on Monday');
+});
+
+test('a handoff cannot overwrite the saved handoff or a database', (t) => {
+  const { store } = openStore(t);
+  const saved = store.handoffSave({ project: 'shop', goal: 'Finish the refund flow' }, human);
+  const catalog = path.join(store.paths.dataRoot, 'catalog.db');
+  store.rememberSlip({ text: 'Creates the catalog file' }, human);
+  const before = fs.readFileSync(catalog);
+  for (const out of [saved.handoffPath, saved.handoffPath.replace('shop.json', 'blog.json'), catalog, path.join(store.paths.vaultsDir, 'engineering.db')]) {
+    assert.throws(() => store.handoffSave({ project: 'shop', goal: 'Another goal', out }, human), { code: 'UNSAFE_OUT_PATH' }, out);
+  }
+  assert.equal(store.handoffShow('shop').handoff.goal, 'Finish the refund flow');
+  assert.deepEqual(fs.readFileSync(catalog), before);
+});
+
+test('a handoff that cannot be written completely leaves the earlier one in place', (t) => {
+  const { store } = openStore(t);
+  store.handoffSave({ project: 'shop', goal: 'Finish the refund flow' }, human);
+  const out = path.join(store.paths.handoffsDir, 'shop.md');
+  const rename = fs.renameSync;
+  t.after(() => { fs.renameSync = rename; });
+  fs.renameSync = (from, to) => {
+    if (String(to).endsWith('.md')) throw Object.assign(new Error('simulated failure'), { code: 'EPERM' });
+    return rename(from, to);
+  };
+  assert.throws(() => store.handoffSave({ project: 'shop', goal: 'Another goal', out }, human), /simulated failure/);
+  fs.renameSync = rename;
+  assert.equal(store.handoffShow('shop').handoff.goal, 'Finish the refund flow');
+  assert.deepEqual(fs.readdirSync(store.paths.handoffsDir), ['shop.json'], 'no temporary file stays behind');
+});
+
+test('a replaced entry knows its successor again after two restores', (t) => {
+  const { store } = openStore(t);
+  const old = store.rememberSlip({ text: 'Deploy on Friday' }, human).slip;
+  const { newSlip } = store.supersedeSlip('engineering', old.id, { text: 'Deploy on Monday' }, human);
+  assert.equal(store.undoSlip('engineering', old.id, { toRev: 1, ifRev: 2 }, human).slip.supersededBy, null);
+  const again = store.undoSlip('engineering', old.id, { toRev: 2, ifRev: 3 }, human).slip;
+  assert.deepEqual([again.state, again.supersededBy], ['superseded', newSlip.id]);
+});

@@ -249,6 +249,26 @@ export function withImmediateTx(db, fn) {
 }
 
 /**
+ * Open a transaction that stays open across several calls. Everything that runs on this connection until
+ * then, including withImmediateTx, becomes part of it.
+ */
+export function holdImmediateTx(db) {
+  withBusyRetrySync(() => db.exec('BEGIN IMMEDIATE;'));
+  db._txDepth += 1;
+  const release = () => { db._txDepth = Math.max(0, db._txDepth - 1); };
+  return {
+    commit() {
+      db.exec('COMMIT;');
+      release();
+    },
+    rollback() {
+      tryRollbackTx(db, false, null);
+      release();
+    },
+  };
+}
+
+/**
  * Atomically snapshot sourceDbPath (including committed WAL frames) into destDbPath via VACUUM INTO.
  * Never mutates sourceDbPath and never issues wal_checkpoint(TRUNCATE|RESTART).
  *
