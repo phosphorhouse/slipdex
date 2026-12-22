@@ -102,6 +102,12 @@ test('the command line keeps tags and files of a replaced entry, and a plain rep
   const { newSlip } = JSON.parse(stdout || stderr);
   assert.deepEqual([newSlip.tags, newSlip.files, newSlip.alternatives], [['queue'], ['src/ledger.mjs'], 'A nightly batch job']);
   assert.deepEqual([newSlip.tentative, newSlip.expiresAt], [false, null]);
+
+  const cleared = spawnSync(process.execPath, [BIN, 'supersede', String(newSlip.id), 'Run the style check', '--input-json', '{"tags":[],"files":[]}', '--json', '--data-dir', dataDir], {
+    cwd: folder, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: folder, USERPROFILE: folder },
+  });
+  const { newSlip: empty } = JSON.parse(cleared.stdout);
+  assert.deepEqual([empty.tags, empty.files, empty.alternatives], [[], [], 'A nightly batch job'], 'an empty list clears the field');
 });
 
 test('an import saves everything or nothing, in every vault and in the profile', (t) => {
@@ -149,6 +155,19 @@ test('a handoff cannot overwrite the saved handoff or a database', (t) => {
   }
   assert.equal(store.handoffShow('shop').handoff.goal, 'Finish the refund flow');
   assert.deepEqual(fs.readFileSync(catalog), before);
+});
+
+test('a handoff replaces an earlier handoff file, but no other text', (t) => {
+  const { dataDir, store } = openStore(t);
+  fs.mkdirSync(dataDir, { recursive: true });
+  const [notes, handoff] = ['README.md', 'handoff.md'].map((name) => path.join(dataDir, name));
+  fs.writeFileSync(notes, '# My project');
+  const save = (goal, out) => store.handoffSave({ project: 'shop', goal, out }, human);
+  assert.throws(() => save('First goal', notes), { code: 'OUT_PATH_IN_USE' });
+  assert.equal(fs.readFileSync(notes, 'utf8'), '# My project');
+  save('First goal', handoff);
+  save('Second goal', handoff);
+  assert.match(fs.readFileSync(handoff, 'utf8'), /Second goal/);
 });
 
 test('a handoff that cannot be written completely leaves the earlier one in place', (t) => {

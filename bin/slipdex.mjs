@@ -1092,6 +1092,7 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
 
     return {
       ...payload,
+      cleared: ['tags', 'files'].filter((field) => Array.isArray(payload[field]) && payload[field].length === 0),
       title: flags.title !== undefined ? String(flags.title) : payload.title,
       text,
       kind: flags.kind !== undefined ? String(flags.kind) : payload.kind,
@@ -1320,9 +1321,9 @@ export async function runSlipdexCli(rawArgs = process.argv.slice(2)) {
         process.stderr.write('[slipdex] supersede requires numeric <oldId>\n');
         return 2;
       }
-      const input = await resolveWriteInput(cmdArgs.slice(1).join(' ').trim());
-      // Lists that nobody named come over from the old entry.
-      for (const field of ['tags', 'files']) if (input[field].length === 0) input[field] = undefined;
+      const { cleared, ...input } = await resolveWriteInput(cmdArgs.slice(1).join(' ').trim());
+      // Lists that nobody named come over from the old entry. An empty list in the JSON input clears them.
+      for (const field of ['tags', 'files']) if (input[field].length === 0 && !cleared.includes(field)) input[field] = undefined;
       // A replacement that does not say "tentative" settles a trial, and with it the end date.
       if (input.tentative === undefined && input.ttl === undefined && input.expiresAt === undefined) input.tentative = false;
       const vault = normalizeVaultName(input.vault || 'engineering');

@@ -216,6 +216,8 @@ function positiveSlipId(id) {
   return Number.isSafeInteger(id) && id > 0;
 }
 
+const HANDOFF_TITLE = '# Session Handoff (';
+
 function assertConfinedHandoffOutPath(rawOut, allowedRoots) {
   const absOut = path.resolve(String(rawOut));
   // The file is replaced without a question, so it must not be a database, the saved handoff itself or code.
@@ -262,6 +264,9 @@ function assertConfinedHandoffOutPath(rawOut, allowedRoots) {
     throw new SlipdexError('UNSAFE_OUT_PATH', 'Unsafe --out: use a regular file within the workspace or data directory.', {
       status: 422, exitCode: 2,
     });
+  }
+  if (fs.lstatSync(absOut, { throwIfNoEntry: false })?.isFile() && !fs.readFileSync(absOut, 'utf8').startsWith(HANDOFF_TITLE)) {
+    throw new SlipdexError('OUT_PATH_IN_USE', `${path.basename(absOut)} exists and is not a handoff, so it is not replaced. Choose a new file name.`, { status: 409, exitCode: 2 });
   }
   return path.join(confinedRoot, path.relative(confinedRoot, absOut));
 }
@@ -1272,7 +1277,7 @@ function renderHandoffMarkdown(record) {
   const files = Array.isArray(record?.files) ? record.files : [];
   const blockers = Array.isArray(record?.blockers) ? record.blockers : [];
   const lines = [
-    `# Session Handoff (${record?.project || 'global'})`,
+    `${HANDOFF_TITLE}${record?.project || 'global'})`,
     '',
     `- **Updated:** ${record?.updatedAt || 'unknown'}`,
     ...(record?.branch ? [`- **Branch:** ${record.branch}`] : []),
